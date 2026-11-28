@@ -133,8 +133,9 @@ IMAGEN_MAXIMA = 5 * 1024 * 1024  # RNF09: fotos JPG o PNG de hasta 5 MB
 REVISIONES = {"": "Sin pedir", "pedida": "Pedida, esperando al profesor", "aprobada": "Aprobada",
               "devuelta": "Devuelta para corregir"}
 
-# El esquema de la base (modelo de datos v14 y sus extensiones) esta en base-de-datos/esquema.sql
+# El esquema de la base (modelo de datos v15 y sus extensiones) esta en base-de-datos/esquema.sql
 ESQUEMA = (Path(__file__).parent / "base-de-datos" / "esquema.sql").read_text(encoding="utf-8")
+MIGRAR_V15 = (Path(__file__).parent / "base-de-datos" / "migrar-v14-a-v15.sql").read_text(encoding="utf-8")
 
 app = Flask(__name__)
 # Sin SECRET_KEY las sesiones se pierden al reiniciar, pero nunca quedan firmadas con una clave conocida
@@ -212,11 +213,15 @@ def crear_tablas():
                              " ALMACEN_ID y ALMACEN_CLAVE (fly secrets set ...).")
         if modelo_anterior():
             # Fallar aqui detiene el despliegue: la base se pasa al modelo nuevo a proposito, nunca sola
-            raise SystemExit("La base tiene el modelo de datos anterior. Páselo al modelo v14 en una rama nueva de"
-                             " Neon con `flask --app prototipo migrar-v14` y use esa rama.")
+            raise SystemExit("La base tiene el modelo de datos anterior a la v14. Pásela con"
+                             " migraciones/migrar_al_modelo_v14.py en una rama nueva de Neon y use esa rama.")
         if not sql("SELECT to_regclass('clases') AS t").fetchone()["t"]:
             with bd().transaction():  # el esquema entero o nada
                 sql(ESQUEMA)
+        elif modelo_v14():
+            with bd().transaction():  # v14 -> v15 entero o nada; si falla, el despliegue se detiene
+                sql(MIGRAR_V15)
+            print("Modelo de datos pasado de v14 a v15 (tabla inscripciones).")
         for cif, (nombre, rol, anio) in CUENTAS_INICIALES.items():
             sql("INSERT INTO cuentas (cif, nombre, correo, anio, rol, clave_hash) VALUES (%s, %s, %s, %s, %s, %s)"
                 " ON CONFLICT (cif) DO NOTHING", cif, nombre, cif + CORREO_PENDIENTE, anio, rol, cifrar(CLAVE_INICIAL))
@@ -233,6 +238,11 @@ def modelo_anterior():
                     " WHERE c.table_schema = t.table_schema AND c.table_name = 'cuentas' AND c.column_name = 'id')"
                     ).fetchone())
 
+def modelo_v14():
+    """True si la base es del modelo v14: la clase del estudiante es una columna de cuentas (cuentas.clase_id)."""
+    return bool(sql("SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema()"
+                    " AND table_name = 'cuentas' AND column_name = 'clase_id'").fetchone())
+
 @app.cli.command("crear-tablas")
 def crear_tablas_cli():
     crear_tablas()
@@ -245,7 +255,7 @@ RESPALDOS_GUARDADOS = 30  # ponytail: arma el .zip en memoria; pasar a archivo t
 
 def tablas_en_orden():
     """Las tablas de la base, cada una despues de las que referencia, para poder cargarlas en ese orden.
-    Las llaves diferibles (cuentas.clase_id) se revisan al final de la carga y no cuentan para el orden."""
+    Las llaves diferibles (si hubiera) se revisan al final de la carga y no cuentan para el orden."""
     from graphlib import TopologicalSorter
     orden = TopologicalSorter({t["tablename"]: set() for t in sql(
         "SELECT tablename FROM pg_tables WHERE schemaname = current_schema()")})
@@ -301,9 +311,17 @@ def restaurar(nombre):
         cur.execute("SET LOCAL clinicas.restaurando = 'si'")
         orden = json.loads(z.read("orden.json"))
         cur.execute("TRUNCATE " + ", ".join(f'"{t}"' for t in orden) + " RESTART IDENTITY CASCADE")
+        v14 = "clase_id" in orden.get("cuentas", [])  # respaldo hecho antes de la v15
+        if v14:
+            cur.execute("ALTER TABLE cuentas ADD COLUMN clase_id int")  # solo mientras se carga
         for t, cols in orden.items():
             with cur.copy(f'COPY "{t}" ({", ".join(chr(34) + c + chr(34) for c in cols)}) FROM STDIN') as copia:
                 copia.write(z.read(f"{t}.copy"))
+        if v14:  # la clase de cada estudiante pasa a ser su inscripcion
+            cur.execute("INSERT INTO inscripciones (estudiante_id, clase_id) SELECT id, clase_id FROM cuentas"
+                        " WHERE clase_id IS NOT NULL")
+            cur.execute("ALTER TABLE cuentas DROP COLUMN clase_id")
+            orden["inscripciones"] = []
         # Los numeros automaticos siguen despues del ultimo que habia
         for s in cur.execute("SELECT table_name AS t, column_name AS c FROM information_schema.columns WHERE"
                              " table_schema = current_schema() AND column_default LIKE 'nextval%'").fetchall():
@@ -738,10 +756,10 @@ def borrar_archivos(urls):
             app.logger.warning("No se pudo borrar el archivo %s", url)
 
 def cuentas():
-    """id de la cuenta -> su fila (id, cif, nombre, rol, activa, clase_id). Se lee una vez por peticion."""
+    """id de la cuenta -> su fila (id, cif, nombre, rol, activa). Se lee una vez por peticion."""
     # ponytail: trae todas las cuentas cada vez; filtrar por id si llegan a ser miles
     if "cuentas" not in g:
-        g.cuentas = {f["id"]: f for f in sql("SELECT id, cif, nombre, rol, activa, clase_id FROM cuentas").fetchall()}
+        g.cuentas = {f["id"]: f for f in sql("SELECT id, cif, nombre, rol, activa FROM cuentas").fetchall()}
     return g.cuentas
 
 def por_cif(cif):
@@ -911,10 +929,11 @@ def citas_de(condicion, *args, orden="c.inicio"):
                " JOIN pacientes p ON p.id = c.paciente_id WHERE p.eliminado_en IS NULL AND " + condicion
                + " ORDER BY " + orden, *args).fetchall()
 
-def clase_de(cuenta_id):
-    """La clase actual del estudiante con el nombre de su profesor; None si todavia no esta en ninguna."""
-    return sql("SELECT k.*, p.nombre AS profesor FROM cuentas e JOIN clases k ON k.id = e.clase_id"
-               " JOIN cuentas p ON p.id = k.profesor_id WHERE e.id = %s", cuenta_id).fetchone()
+def clases_de(cuenta_id):
+    """Las clases en que esta inscrito el estudiante, con el nombre de su profesor; [] si en ninguna."""
+    return sql("SELECT k.*, p.nombre AS profesor FROM inscripciones i JOIN clases k ON k.id = i.clase_id"
+               " JOIN cuentas p ON p.id = k.profesor_id WHERE i.estudiante_id = %s ORDER BY k.periodo DESC, k.nombre",
+               cuenta_id).fetchall()
 
 
 @app.route("/menu")
@@ -940,7 +959,7 @@ def menu():
     return render_template("inicio.html", **comun(), que_hace=QUE_HACE[rol], revisar=revisar, rechazados=rechazados,
                            nombre_de=nombre_de, citas_hoy=citas_hoy, estados_cita=ESTADOS_CITA,
                            turnos=turnos_de(yo) if rol == "estudiante" else [], dias=DIAS,
-                           clase=clase_de(yo) if rol == "estudiante" else None,
+                           clases=clases_de(yo) if rol == "estudiante" else [],
                            # RF12: las citas de manana que el paciente todavia no confirma, para recordarselas
                            sin_confirmar=citas_de("c.fecha = %s AND c.estado = 'programada' AND c.aprobado_en IS NOT NULL"
                                                   " AND " + condicion, manana, *args) if rol == "estudiante" else [],
@@ -1011,7 +1030,7 @@ def pacientes():
                      " ORDER BY eliminado_en DESC").fetchall() if rol == "facultad" else []
     return render_template("pacientes.html", **comun(), pacientes=mis_pacientes(buscar), buscar=buscar, form=form,
                            nombre_de=nombre_de, sexos=SEXOS, eliminados=eliminados,
-                           sin_clase=rol == "estudiante" and not clase_de(yo))
+                           sin_clase=rol == "estudiante" and not clases_de(yo))
 
 
 def crear_cita(p, rango, sala_id, razon):
@@ -1944,15 +1963,16 @@ def administrar_cuentas():
     filtro = {"rol": request.args.get("rol", ""), "estado": request.args.get("estado", "")}
     return render_template("cuentas.html", **comun(), roles=ROLES, clave_minima=CLAVE_MINIMA, filtro=filtro,
                            anios=ANIOS, nombre_de=nombre_de, correo_pendiente=CORREO_PENDIENTE, lista=sql(
-        "SELECT c.id, c.cif, c.nombre, c.rol, c.activa, c.correo, c.anio, k.nombre AS clase,"
+        "SELECT c.id, c.cif, c.nombre, c.rol, c.activa, c.correo, c.anio, (SELECT string_agg(k.nombre, ', '"
+        " ORDER BY k.nombre) FROM inscripciones i JOIN clases k ON k.id = i.clase_id WHERE i.estudiante_id = c.id) AS clase,"
         " CASE WHEN c.bloqueada_hasta > now() THEN"
         " to_char(c.bloqueada_hasta AT TIME ZONE 'America/Managua', 'HH24:MI') END AS bloqueada"
-        " FROM cuentas c LEFT JOIN clases k ON k.id = c.clase_id WHERE (%s = '' OR c.rol = %s)"
+        " FROM cuentas c WHERE (%s = '' OR c.rol = %s)"
         " AND (%s = '' OR c.activa = (%s = 'activas')) ORDER BY c.activa DESC, c.rol, c.nombre",
         filtro["rol"], filtro["rol"], filtro["estado"], filtro["estado"]).fetchall())
 
 
-CLASES = ("SELECT k.*, p.nombre AS profesor, (SELECT count(*) FROM cuentas e WHERE e.clase_id = k.id) AS estudiantes"
+CLASES = ("SELECT k.*, p.nombre AS profesor, (SELECT count(*) FROM inscripciones i WHERE i.clase_id = k.id) AS estudiantes"
           " FROM clases k JOIN cuentas p ON p.id = k.profesor_id")
 
 
@@ -1971,24 +1991,31 @@ def cuenta(cif):
         accion = request.form.get("accion")
         if accion == "datos":
             f = {k: request.form.get(k, "").strip() for k in ("nombre", "rol", "correo")}
-            anio, clase = request.form.get("anio", type=int), request.form.get("clase", type=int)
+            anio = request.form.get("anio", type=int)
+            elegidas = set(request.form.getlist("clases", type=int))
             if error := error_de_cuenta(f, anio, c["id"]):
                 flash(error, "error")
             elif c["id"] == yo and f["rol"] != rol:
                 flash("No puede cambiar el rol de su propia cuenta.", "error")
-            elif clase and clase not in {k["id"] for k in clases}:
-                flash("Elija una clase de la lista.", "error")
+            elif not elegidas <= {k["id"] for k in clases}:
+                flash("Elija las clases de la lista.", "error")
             else:
                 estudiante = f["rol"] == "estudiante"
                 with bd().transaction():
-                    sql("UPDATE cuentas SET nombre = %s, rol = %s, correo = %s, anio = %s, clase_id = %s WHERE id = %s",
-                        f["nombre"], f["rol"], f["correo"], anio if estudiante else None,
-                        clase if estudiante else None, c["id"])
+                    sql("UPDATE cuentas SET nombre = %s, rol = %s, correo = %s, anio = %s WHERE id = %s",
+                        f["nombre"], f["rol"], f["correo"], anio if estudiante else None, c["id"])
                     if not estudiante:
+                        elegidas = set()
                         sql("DELETE FROM turnos WHERE estudiante_id = %s", c["id"])
-                    nueva = next((k for k in clases if k["id"] == clase), None)
+                    # Inscripciones: se quitan las clases desmarcadas y se agregan las nuevas (las demas no cambian)
+                    sql("DELETE FROM inscripciones WHERE estudiante_id = %s AND NOT clase_id = ANY(%s)",
+                        c["id"], list(elegidas))
+                    for kid in elegidas:
+                        sql("INSERT INTO inscripciones (estudiante_id, clase_id) SELECT %s, %s WHERE NOT EXISTS"
+                            " (SELECT 1 FROM inscripciones WHERE estudiante_id = %s AND clase_id = %s)", c["id"], kid, c["id"], kid)
+                    nombres = [f"{k['nombre']} ({k['profesor']})" for k in clases if k["id"] in elegidas]
                     anotar(f"Corrigió la cuenta {cif}: {f['nombre']}, {ROLES[f['rol']]}"
-                           + (f", clase {nueva['nombre']} ({nueva['profesor']})" if estudiante and nueva else ""))
+                           + (", clases " + ", ".join(nombres) if nombres else ""))
                 flash(f"Cuenta de {f['nombre']} guardada.", "ok")
         elif accion == "turno" and c["rol"] == "estudiante":
             dia = request.form.get("dia", type=int)
@@ -2015,7 +2042,8 @@ def cuenta(cif):
     return render_template("editar-cuenta.html", **comun(), c=c, roles=ROLES, anios=ANIOS, dias=DIAS, clases=clases,
                            turnos=turnos_de(c["id"]), nombre_maximo=NOMBRE_MAXIMO, apertura=APERTURA, cierre=CIERRE,
                            correo_pendiente=CORREO_PENDIENTE,
-                           sus_clases=[k for k in clases if k["profesor_id"] == c["id"]])
+                           sus_clases=[k for k in clases if k["profesor_id"] == c["id"]],
+                           inscritas={k["id"] for k in clases_de(c["id"])})
 
 
 def qr(direccion):
@@ -2085,12 +2113,13 @@ def clase(kid):
             c["qr"] = qr(c["direccion"])
     return render_template("detalle-de-clase.html", **comun(), k=k, codigos=codigos, codigos_maximo=CODIGOS_MAXIMO,
                            dias_maximo=DIAS_MAXIMO, es_suya=k["profesor_id"] == yo, estudiantes=sql(
-                               "SELECT cif, nombre, correo, anio, activa FROM cuentas WHERE clase_id = %s ORDER BY nombre",
+                               "SELECT e.cif, e.nombre, e.correo, e.anio, e.activa FROM inscripciones i JOIN cuentas e"
+                               " ON e.id = i.estudiante_id WHERE i.clase_id = %s ORDER BY e.nombre",
                                kid).fetchall())
 
 
 def usar_codigo(codigo, cuenta_id):
-    """Pone al estudiante en la clase del código (la base lo hace en una sola operación y lo anota en la bitácora).
+    """Inscribe al estudiante en la clase del código (la base lo hace en una sola operación y lo anota en la bitácora).
     Devuelve el error para mostrar, o None si entró."""
     try:
         with bd().transaction():
@@ -2103,7 +2132,8 @@ def usar_codigo(codigo, cuenta_id):
 @app.route("/registro/<codigo>", methods=["GET", "POST"])
 def registro(codigo):
     """Página a la que lleva el QR de una clase. Un estudiante nuevo crea su cuenta (CIF, nombre, correo, año y
-    contraseña) y entra a la clase; uno que ya tiene cuenta entra con su contraseña y pasa a esta clase.
+    contraseña) y entra a la clase; uno que ya tiene cuenta entra con su contraseña y queda inscrito también
+    en esta clase (sin salir de las otras).
     Cada código sirve una sola vez y vence; solo crea cuentas de estudiante."""
     invitacion = sql(INVITACIONES + " WHERE i.codigo = %s", codigo).fetchone()
     k = invitacion and sql(CLASES + " WHERE k.id = %s", invitacion["clase_id"]).fetchone()
@@ -2117,7 +2147,7 @@ def registro(codigo):
             if error := usar_codigo(codigo, yo[0]):
                 flash(error, "error")
                 return redirect(url_for("registro", codigo=codigo))
-            flash(f"Ya está en la clase {k['nombre']} de {k['profesor']}.", "ok")
+            flash(f"Quedó inscrito en la clase {k['nombre']} de {k['profesor']}.", "ok")
             return redirect(url_for("menu"))
         cif, nombre, correo = (request.form.get(c, "").strip() for c in ("cif", "nombre", "correo"))
         anio = request.form.get("anio", type=int)
