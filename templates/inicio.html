@@ -53,12 +53,12 @@
       <span class="tenue">({{ nombre_de(r.rechazado_por_id) }})</span></li>{% endfor %}</ul>
   </div>
   {% endif %}
-  {% if es_rol == "estudiante" and not clase %}
+  {% if es_rol == "estudiante" and not clases %}
   <div class="mensaje aviso">Todavía no está en ninguna clase. Pídale a su profesor el código QR de su clase y escanéelo:
     sin clase, ningún profesor puede aprobar sus pacientes ni sus citas.</div>
   {% endif %}
   <h2>Hola, {{ nombre }}</h2>
-  {% if clase %}<p>Su clase: <b>{{ clase.nombre }}</b> ({{ clase.periodo }}) con {{ clase.profesor }}.</p>{% endif %}
+  {% if clases %}<p>{{ "Su clase" if clases|length == 1 else "Sus clases" }}: {% for k in clases %}<b>{{ k.nombre }}</b> ({{ k.periodo }}) con {{ k.profesor }}{{ "; " if not loop.last else "." }}{% endfor %}</p>{% endif %}
   {% if citas_por_aprobar %}
   <h2>Citas por aprobar</h2>
   <ul>{% for c in citas_por_aprobar %}<li>{{ c.fecha|dmy }} {{ c.hora }} · <a href="{{ url_for('expediente', pid=c.paciente_id) }}">{{ c.paciente }}</a>

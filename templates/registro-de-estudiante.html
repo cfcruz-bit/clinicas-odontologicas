@@ -9,7 +9,7 @@
   {% elif yo %}
   <h1>Entrar a la clase</h1>
   {% if yo[2] == "estudiante" %}
-  <p class="aviso">Clase <b>{{ k.nombre }}</b> ({{ k.periodo }}) con {{ k.profesor }}. Si ya estaba en otra clase, pasa a esta.</p>
+  <p class="aviso">Clase <b>{{ k.nombre }}</b> ({{ k.periodo }}) con {{ k.profesor }}. Si ya está en otras clases, queda inscrito también en esta.</p>
   <input type="hidden" name="accion" value="unirse">
   <button>Entrar a la clase</button>
   {% else %}
