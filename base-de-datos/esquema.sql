@@ -1,12 +1,13 @@
--- Clínicas Odontológicas · Modelo de datos versión 14 (PostgreSQL)
--- 20 tablas. Todas las relaciones son 1:N, excepto pacientes–historias y solicitudes–movimientos_inventario (1:1).
--- Ninguna N:M, ni directa ni simulada con una tabla intermedia (por eso un estudiante está en UNA clase a la vez).
+-- Clínicas Odontológicas · Modelo de datos versión 15 (PostgreSQL)
+-- 21 tablas. Todas las relaciones son 1:N, excepto pacientes–historias y solicitudes–movimientos_inventario (1:1).
+-- Estudiantes–clases es muchos a muchos (un estudiante puede estar en varias clases); se resuelve con la tabla
+-- intermedia inscripciones: cuentas 1:N inscripciones N:1 clases.
 -- Sin datos repetidos, salvo dos copias históricas a propósito: tratamientos.precio y bitacora.cif_registrado.
 -- Las columnas text que son listas de valores (rol, estado, tipo, fase, metodo_pago, superficie, sexo) llevan CHECK
 -- (en el diagrama se marcan con *).
 -- Fechas: *_en = timestamptz (momento exacto).
 -- Horario de la clínica: lunes a sábado, de 07:00 a 16:00 (hora de Managua). Lo cumplen turnos y citas.
--- Esta es la base que usa el sistema: el modelo v14 tal cual, con tres ajustes marcados con [ajuste]
+-- Esta es la base que usa el sistema: el modelo v15 tal cual, con dos ajustes marcados con [ajuste] (el ajuste 1 de la v14, la llave diferible cuentas–clases, ya no hace falta)
 -- y, al final, las EXTENSIONES: columnas y tablas que no están en el diagrama y que conservan funciones
 -- que el sistema ya tenía (consentimiento, bloqueo de cuentas, recordatorios por WhatsApp, etc.).
 -- El programa lo ejecuta una sola vez, en una base vacía (ver crear_tablas en prototipo.py).
@@ -15,8 +16,8 @@ CREATE EXTENSION IF NOT EXISTS btree_gist;   -- para impedir horarios y periodos
 
 -- ============ Usuarios, clases y horarios ============
 -- Una sola tabla de cuentas para todos; el tipo de cuenta lo dice la columna rol:
---   estudiante: tiene anio (año de la carrera); pertenece a UNA clase a la vez (cuentas.clase_id), a la que entra con
---               un código QR; si otro profesor le da su QR, pasa a esa clase; agenda sus citas
+--   estudiante: tiene anio (año de la carrera); puede estar en VARIAS clases (tabla inscripciones); entra a cada
+--               una con un código QR de esa clase; agenda sus citas
 --               (necesitan la aprobación de su profesor), atiende pacientes, tiene turnos y pide material.
 --   profesor:   imparte clases, genera los códigos QR de su clase, agenda citas para sus estudiantes (quedan aprobadas),
 --               aprueba citas y tratamientos de SUS estudiantes y firma recibos.
@@ -32,10 +33,8 @@ CREATE TABLE cuentas (
     rol         text NOT NULL CHECK (rol IN ('estudiante', 'profesor', 'facultad')),
     clave_hash  text NOT NULL,                                     -- nunca la contraseña en texto plano
     activa      boolean NOT NULL DEFAULT true,                     -- las cuentas se desactivan, no se borran
-    clase_id    int,                                               -- clase actual del estudiante (FK se agrega abajo)
     creado_en   timestamptz NOT NULL DEFAULT now(),
-    CHECK ((rol = 'estudiante') = (anio IS NOT NULL)),             -- el estudiante SIEMPRE tiene anio; los demás nunca
-    CHECK (clase_id IS NULL OR rol = 'estudiante')                 -- solo el estudiante pertenece a una clase
+    CHECK ((rol = 'estudiante') = (anio IS NOT NULL))              -- el estudiante SIEMPRE tiene anio; los demás nunca
 );
 
 CREATE TABLE clases (
@@ -47,12 +46,17 @@ CREATE TABLE clases (
     UNIQUE (nombre, periodo, profesor_id)
 );
 
-ALTER TABLE cuentas ADD CONSTRAINT cuentas_clase_fk
-    FOREIGN KEY (clase_id) REFERENCES clases (id) ON DELETE SET NULL
-    DEFERRABLE INITIALLY DEFERRED;  -- [ajuste 1] cuentas y clases se apuntan entre sí: así un respaldo se carga en cualquier orden
+-- Inscripción = "este estudiante está en esta clase". Tabla intermedia de la relación N:M estudiantes–clases:
+--   cuentas (1) ──< inscripciones >── (1) clases
+-- La PK compuesta impide inscribir dos veces al mismo estudiante en la misma clase.
+CREATE TABLE inscripciones (
+    estudiante_id  int NOT NULL REFERENCES cuentas (id) ON DELETE CASCADE,
+    clase_id       int NOT NULL REFERENCES clases (id) ON DELETE CASCADE,
+    inscrito_en    timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (estudiante_id, clase_id)
+);
 
--- Invitación = código QR de una clase. Se usa una sola vez: quien la usa pasa a esa clase (cuentas.clase_id).
--- No guarda al estudiante: así NO une estudiantes con clases (no simula un muchos a muchos).
+-- Invitación = código QR de una clase. Se usa una sola vez: quien la usa queda inscrito en esa clase.
 -- Quién la usó queda en la bitácora.
 CREATE TABLE invitaciones (
     id         serial PRIMARY KEY,
@@ -293,7 +297,7 @@ CREATE TABLE movimientos_inventario (
 
 CREATE INDEX ON clases (profesor_id);
 CREATE INDEX ON invitaciones (clase_id);
-CREATE INDEX ON cuentas (clase_id);
+CREATE INDEX ON inscripciones (clase_id);              -- (estudiante_id ya lo cubre la PK)
 CREATE INDEX ON turnos (estudiante_id);
 CREATE INDEX ON bitacora (cuenta_id, creado_en);
 CREATE INDEX ON pacientes (estudiante_id);
@@ -386,6 +390,7 @@ BEGIN
 END $$;
 
 CREATE TRIGGER rol_profesor     BEFORE INSERT OR UPDATE ON clases       FOR EACH ROW EXECUTE FUNCTION revisar_rol('profesor_id', 'profesor');
+CREATE TRIGGER rol_estudiante   BEFORE INSERT OR UPDATE ON inscripciones FOR EACH ROW EXECUTE FUNCTION revisar_rol('estudiante_id', 'estudiante');
 CREATE TRIGGER rol_estudiante   BEFORE INSERT OR UPDATE ON turnos       FOR EACH ROW EXECUTE FUNCTION revisar_rol('estudiante_id', 'estudiante');
 CREATE TRIGGER rol_estudiante   BEFORE INSERT OR UPDATE ON pacientes    FOR EACH ROW EXECUTE FUNCTION revisar_rol('estudiante_id', 'estudiante');
 CREATE TRIGGER rol_aprobado     BEFORE INSERT OR UPDATE ON pacientes    FOR EACH ROW EXECUTE FUNCTION revisar_rol('aprobado_por_id', 'profesor');
@@ -399,7 +404,7 @@ CREATE TRIGGER rol_firmado      BEFORE INSERT OR UPDATE ON recibos      FOR EACH
 CREATE TRIGGER rol_responsable  BEFORE INSERT OR UPDATE ON movimientos_inventario FOR EACH ROW EXECUTE FUNCTION revisar_rol('responsable_id', 'facultad');
 CREATE TRIGGER rol_creador      BEFORE INSERT OR UPDATE ON ordenes      FOR EACH ROW EXECUTE FUNCTION revisar_rol('creado_por_id', 'profesor|facultad');
 
--- 2) Usar un código QR: en UNA sola operación marca el código como usado, pone al estudiante en esa clase
+-- 2) Usar un código QR: en UNA sola operación marca el código como usado, inscribe al estudiante en esa clase
 --    y lo anota en la bitácora. Un código se usa una sola vez y antes de vencer.
 --    Uso desde el programa:  SELECT usar_invitacion('QR-7K2', <id de la cuenta>);
 CREATE FUNCTION usar_invitacion(p_codigo text, p_cuenta int) RETURNS int LANGUAGE plpgsql AS $$
@@ -415,11 +420,14 @@ BEGIN
     IF NOT FOUND THEN RAISE EXCEPTION 'El código % no existe', p_codigo; END IF;
     IF v_inv.usada_en IS NOT NULL THEN RAISE EXCEPTION 'El código % ya fue usado', p_codigo; END IF;
     IF v_inv.vence_en <= now() THEN RAISE EXCEPTION 'El código % ya venció', p_codigo; END IF;
+    IF EXISTS (SELECT 1 FROM inscripciones WHERE estudiante_id = p_cuenta AND clase_id = v_inv.clase_id) THEN
+        RAISE EXCEPTION 'Ya está inscrito en esa clase';
+    END IF;
     UPDATE invitaciones SET usada_en = now() WHERE id = v_inv.id;
-    UPDATE cuentas SET clase_id = v_inv.clase_id WHERE id = p_cuenta;
+    INSERT INTO inscripciones (estudiante_id, clase_id) VALUES (p_cuenta, v_inv.clase_id);
     INSERT INTO bitacora (cuenta_id, cif_registrado, accion, detalle)
     VALUES (p_cuenta, v_cta.cif, 'usó código de invitación',
-            format('código %s · clase %s (antes: %s)', p_codigo, v_inv.clase_id, COALESCE(v_cta.clase_id::text, 'ninguna')));
+            format('código %s · se inscribió en la clase %s', p_codigo, v_inv.clase_id));
     RETURN v_inv.clase_id;
 END $$;
 
@@ -460,8 +468,8 @@ CREATE TRIGGER profesor_del_estudiante BEFORE INSERT OR UPDATE OF aprobado_por_i
 --     · Si la agenda un PROFESOR, tiene que ser para un estudiante de sus clases y queda aprobada al crearse.
 --     · Quien aprueba siempre tiene que ser profesor de una clase del estudiante.
 CREATE FUNCTION es_profesor_de(p_profesor int, p_estudiante int) RETURNS boolean LANGUAGE sql STABLE AS $$
-    SELECT EXISTS (SELECT 1 FROM cuentas e JOIN clases c ON c.id = e.clase_id
-                   WHERE e.id = p_estudiante AND c.profesor_id = p_profesor)   -- profesor de la clase ACTUAL del estudiante
+    SELECT EXISTS (SELECT 1 FROM inscripciones i JOIN clases c ON c.id = i.clase_id
+                   WHERE i.estudiante_id = p_estudiante AND c.profesor_id = p_profesor)   -- profesor de ALGUNA clase del estudiante
 $$;
 
 CREATE FUNCTION revisar_cita() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -480,7 +488,7 @@ BEGIN
         NEW.aprobado_por_id := NEW.creado_por_id;                  -- la cita del profesor ya va aprobada
         NEW.aprobado_en := now();
     END IF;
-    -- [ajuste 3] la aprobación se revisa cuando se da: si después el estudiante cambia de clase, su cita
+    -- [ajuste 3] la aprobación se revisa cuando se da: si después el estudiante deja la clase, su cita
     --            ya aprobada se puede seguir marcando como confirmada o atendida
     IF NEW.aprobado_por_id IS NOT NULL AND (TG_OP = 'INSERT' OR NEW.aprobado_por_id IS DISTINCT FROM OLD.aprobado_por_id)
        AND NOT es_profesor_de(NEW.aprobado_por_id, NEW.estudiante_id) THEN
@@ -588,7 +596,7 @@ CREATE TRIGGER movimientos_sin_cambios BEFORE UPDATE OR DELETE ON movimientos_in
 --   CREATE ROLE app_facultad;  GRANT SELECT ON ALL TABLES IN SCHEMA public TO app_facultad;
 -- y con Row Level Security (CREATE POLICY …) para que cada estudiante y profesor vea solo sus filas.
 
--- ============ EXTENSIONES (no están en el diagrama v14) ============
+-- ============ EXTENSIONES (no están en el diagrama v15) ============
 -- Conservan funciones que el sistema ya tenía. Cada una dice para qué es.
 
 -- Bloqueo de la cuenta tras 5 contraseñas equivocadas seguidas

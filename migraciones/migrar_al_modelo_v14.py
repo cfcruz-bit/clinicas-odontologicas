@@ -80,8 +80,8 @@ def migrar(c):
         k = uno(f"INSERT INTO clases (nombre, periodo, profesor_id) VALUES ('Estudiantes asignados', "
                 f"to_char(now(), 'YYYY') || CASE WHEN extract(month FROM now()) <= 6 THEN '-I' ELSE '-II' END, {ID.format('%s')})"
                 " RETURNING id", r["profesor"])
-        q("UPDATE cuentas SET clase_id = %s WHERE cif IN (SELECT cif FROM anterior.cuentas WHERE profesor = %s"
-          " AND rol = 'estudiante')", k["id"], r["profesor"])
+        q("INSERT INTO inscripciones (estudiante_id, clase_id) SELECT id, %s FROM cuentas WHERE cif IN"
+          " (SELECT cif FROM anterior.cuentas WHERE profesor = %s AND rol = 'estudiante')", k["id"], r["profesor"])
     grupos = uno("SELECT count(*) AS n FROM anterior.invitaciones")["n"]
     if grupos:
         avisos.append(f"Los {grupos} grupos con QR de la Facultad no pasan: en el modelo nuevo cada profesor crea su"

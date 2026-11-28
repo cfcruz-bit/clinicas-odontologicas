@@ -75,7 +75,7 @@ Cada carpeta y archivo lleva el nombre de lo que hace.
 │   └── tarifario.html, inventario.html, materiales.html, bitacora.html, comentarios.html
 ├── static/                    Archivos que descarga el navegador:
 │   └── estilos.css, envio-de-formularios.js, logo-uam.png, icono-de-pestana.svg, fondo-inicio-de-sesion.jpg
-├── base-de-datos/             esquema.sql: tablas del modelo de datos v14
+├── base-de-datos/             esquema.sql: tablas del modelo de datos v15; migrar-v14-a-v15.sql
 ├── pruebas/                   pruebas_del_sistema.py (más de 150 casos) y prueba_de_carga.py (50 usuarios)
 ├── migraciones/               migrar_al_modelo_v14.py: pasa una base del modelo anterior al v14 (una sola vez)
 ├── documentacion/
@@ -95,24 +95,26 @@ programadas de Fly; el resto de nombres es libre.
 
 ## Modelo de datos
 
-La base sigue el **modelo de datos v14**: 20 tablas, todas las relaciones 1:N salvo dos 1:1, sin muchos a muchos.
+La base sigue el **modelo de datos v15**: 21 tablas, todas las relaciones 1:N salvo dos 1:1. La relación
+estudiantes–clases es muchos a muchos y se resuelve con la tabla intermedia `inscripciones`
+(cuentas 1:N inscripciones N:1 clases).
 El diagrama está en [`documentacion/diagramas/diagrama-entidad-relacion.png`](documentacion/diagramas/diagrama-entidad-relacion.png) (fuente:
 [`diagrama-entidad-relacion.drawio`](documentacion/diagramas/diagrama-entidad-relacion.drawio)) y el SQL en [`base-de-datos/esquema.sql`](base-de-datos/esquema.sql).
 
 Lo principal:
 
 - Las cuentas tienen un `id` fijo; el CIF es único pero se puede corregir. Los roles son estudiante, profesor y facultad.
-- Cada estudiante está en una clase a la vez y entra con un código QR de un solo uso que genera su profesor. El
-  profesor solo aprueba a los estudiantes de sus clases.
+- Un estudiante puede estar en varias clases (tabla `inscripciones`); entra a cada una con un código QR de un solo
+  uso que genera su profesor. El profesor solo aprueba a los estudiantes inscritos en sus clases.
 - Las citas tienen inicio y fin, clínica obligatoria y horario de lunes a sábado de 07:00 a 16:00. Las que agenda el
   estudiante esperan la aprobación de su profesor; las que agenda el profesor ya van aprobadas.
 - Un tratamiento realizado apunta a la cita en que se hizo: de ella salen quién lo hizo y cuándo.
 - Los pagos son recibos de una orden de cobro. El total, lo pagado y el saldo los calcula la vista `resumen_ordenes`.
 - La cantidad de cada material sale de sus movimientos de inventario (vista `existencias`), que no se editan.
 
-[`base-de-datos/esquema.sql`](base-de-datos/esquema.sql) es el modelo v14 con tres ajustes marcados `[ajuste]`:
+[`base-de-datos/esquema.sql`](base-de-datos/esquema.sql) es el modelo v15 con dos ajustes marcados `[ajuste]`
+(el ajuste 1 de la v14, la llave diferible entre cuentas y clases, desapareció con `inscripciones`):
 
-1. Una llave diferible entre cuentas y clases, para poder cargar respaldos.
 2. Las reglas de rol se revisan al crear la fila o cuando cambia la persona, y no al cargar un respaldo.
 3. La aprobación de una cita se revisa cuando se da.
 
@@ -121,7 +123,9 @@ sistema ya tenía: el bloqueo de la cuenta, el consentimiento firmado, la razón
 observación, la revisión del odontograma, el alta y la eliminación del paciente, el resto de la historia clínica,
 los recordatorios por WhatsApp, la foto de los recibos, los traspasos y los pedidos de contacto.
 
-Una base del modelo anterior se pasa al v14 con [`migraciones/migrar_al_modelo_v14.py`](migraciones/migrar_al_modelo_v14.py), siempre en una rama nueva de Neon.
+Una base del modelo v14 se pasa sola al v15 al publicar: `crear-tablas` corre
+[`base-de-datos/migrar-v14-a-v15.sql`](base-de-datos/migrar-v14-a-v15.sql) en una transacción (cada estudiante queda
+inscrito en la clase que tenía). Una base del modelo anterior a la v14 se pasa al v14 con [`migraciones/migrar_al_modelo_v14.py`](migraciones/migrar_al_modelo_v14.py), siempre en una rama nueva de Neon.
 Mientras la base no esté migrada, el sistema no arranca.
 
 ## Correrlo en una computadora
@@ -152,7 +156,7 @@ fotos se guardan en la carpeta `archivos/`.
 
 | Comando | Qué hace |
 |---|---|
-| `flask --app prototipo crear-tablas` | En una base vacía crea las tablas del modelo v14 (se corre solo en cada publicación) |
+| `flask --app prototipo crear-tablas` | En una base vacía crea las tablas del modelo v15; una base v14 la pasa al v15 (se corre solo en cada publicación) |
 | `MIGRAR_DATABASE_URL=<rama> python migraciones/migrar_al_modelo_v14.py` | Pasa una base del modelo anterior al v14 (una sola vez, en una rama nueva) |
 | `flask --app prototipo respaldar` | Guarda un respaldo de la base en el almacén |
 | `flask --app prototipo restaurar <archivo>` | Restaura un respaldo en una base vacía |
@@ -183,7 +187,7 @@ base real, así que todo cambio a `main` debe estar probado antes.
 |---|---|
 | [`documentacion/guia-de-uso/guia-de-defensa.pdf`](documentacion/guia-de-uso/guia-de-defensa.pdf) | Guía de uso de 15 minutos, con capturas (fuente: `documentacion/guia-de-uso/guia-de-defensa.html`) |
 | [`documentacion/diagramas/diagrama-casos-de-uso.png`](documentacion/diagramas/diagrama-casos-de-uso.png) | Diagrama de casos de uso (vista de escenarios, Enterprise Architect) |
-| [`documentacion/diagramas/diagrama-entidad-relacion.png`](documentacion/diagramas/diagrama-entidad-relacion.png) | Modelo de datos v14 |
+| [`documentacion/diagramas/diagrama-entidad-relacion.png`](documentacion/diagramas/diagrama-entidad-relacion.png) | Modelo de datos v14 (el v15 agrega la tabla `inscripciones`) |
 | [`documentacion/pruebas/plan-de-pruebas.md`](documentacion/pruebas/plan-de-pruebas.md) | Usabilidad, rendimiento, portabilidad y disponibilidad |
 | [`documentacion/pruebas/cuestionario-de-usabilidad-sus.md`](documentacion/pruebas/cuestionario-de-usabilidad-sus.md) | Cuestionario de facilidad de uso, listo para imprimir |
 | [`documentacion/legal/proteccion-de-datos-ley-787.md`](documentacion/legal/proteccion-de-datos-ley-787.md) | Cómo cumple el sistema la ley de protección de datos |
