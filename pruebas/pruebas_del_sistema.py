@@ -29,6 +29,11 @@ m.crear_tablas()
 def uno(consulta, *args):
     return base.execute(consulta, args or None).fetchone()
 
+def clases_de(cuenta_id):
+    """Los id de las clases en que está inscrito el estudiante (tabla inscripciones, modelo v15)."""
+    return {f["clase_id"] for f in base.execute("SELECT clase_id FROM inscripciones WHERE estudiante_id = %s",
+                                                (cuenta_id,)).fetchall()}
+
 def cuantos(tabla):
     return uno(f"SELECT count(*) AS n FROM {tabla}")["n"]
 
@@ -75,8 +80,8 @@ caso("Sin sesion la pagina de pacientes manda a la entrada",
      m.app.test_client().get("/pacientes").headers["Location"].endswith("/"))
 caso("La política de privacidad se ve sin entrar (la pide Meta para WhatsApp)",
      "Política de privacidad" in texto(m.app.test_client().get("/privacidad")))
-caso("La base tiene las 20 tablas del modelo v14, sus 3 vistas y las 2 tablas de extensión",
-     uno("SELECT count(*) AS n FROM pg_tables WHERE schemaname = current_schema()")["n"] == 22
+caso("La base tiene las 21 tablas del modelo v15, sus 3 vistas y las 2 tablas de extensión",
+     uno("SELECT count(*) AS n FROM pg_tables WHERE schemaname = current_schema()")["n"] == 23
      and uno("SELECT count(*) AS n FROM pg_views WHERE schemaname = current_schema()")["n"] == 3)
 caso("La clave se guarda cifrada, no en texto plano", uno("SELECT clave_hash FROM cuentas LIMIT 1")["clave_hash"] != "uam2026")
 caso("Con una clave equivocada no se entra",
@@ -122,27 +127,33 @@ caso("El estudiante con sesión abre el código y ve a qué clase entra",
      "Operatoria II" in texto(grace.get(f"/registro/{codigos[0]}")))
 grace.post(f"/registro/{codigos[0]}", data={"accion": "unirse"})
 caso("Al usar el código el estudiante queda en la clase y el código queda usado (en una sola operación)",
-     uno("SELECT clase_id FROM cuentas WHERE id = %s", GRACE)["clase_id"] == KLASE
+     clases_de(GRACE) == {KLASE}
      and uno("SELECT usada_en FROM invitaciones WHERE codigo = %s", codigos[0])["usada_en"] is not None)
 caso("La base anota en la bitácora quién usó el código",
      uno("SELECT 1 FROM bitacora WHERE cuenta_id = %s AND accion = 'usó código de invitación'", GRACE))
 gabriel.post(f"/registro/{codigos[0]}", data={"accion": "unirse"})
 caso("Un código ya usado no sirve otra vez",
-     uno("SELECT clase_id FROM cuentas WHERE id = %s", GABRIEL)["clase_id"] is None
+     clases_de(GABRIEL) == set()
      and "ya lo usó otro estudiante" in texto(gabriel.get(f"/registro/{codigos[0]}")))
 profe.post(f"/registro/{codigos[1]}", data={"accion": "unirse"})
 caso("Un profesor no entra a una clase con un código", uno("SELECT usada_en FROM invitaciones WHERE codigo = %s",
                                                             codigos[1])["usada_en"] is None)
 gabriel.post(f"/registro/{codigos[1]}", data={"accion": "unirse"})
 caso("Cada estudiante entra con su propio código",
-     uno("SELECT clase_id FROM cuentas WHERE id = %s", GABRIEL)["clase_id"] == KLASE
+     clases_de(GABRIEL) == {KLASE}
      and "Operatoria II" in texto(gabriel.get("/menu")) and "Todavía no está en ninguna clase" not in texto(gabriel.get("/menu")))
 try:
-    base.execute("UPDATE cuentas SET clase_id = %s WHERE id = %s", (KLASE, PROFE))
+    base.execute("INSERT INTO inscripciones (estudiante_id, clase_id) VALUES (%s, %s)", (PROFE, KLASE))
     profesor_en_clase = True
-except psycopg.errors.CheckViolation:
+except psycopg.errors.RaiseException:
     profesor_en_clase = False
-caso("La base no deja que un profesor pertenezca a una clase", not profesor_en_clase)
+caso("La base no deja que un profesor se inscriba en una clase", not profesor_en_clase)
+try:
+    base.execute("INSERT INTO inscripciones (estudiante_id, clase_id) VALUES (%s, %s)", (GABRIEL, KLASE))
+    doble = True
+except psycopg.errors.UniqueViolation:
+    doble = False
+caso("Un estudiante no queda inscrito dos veces en la misma clase (llave compuesta)", not doble)
 
 registrar = lambda cedula, telefono="": grace.post("/pacientes", data={  # noqa: E731
     "accion": "registrar", "nombre": "Luis Pérez", "cedula": cedula, "telefono": telefono})
@@ -741,7 +752,7 @@ caso("Para registrarse hace falta un CIF y un correo nuevos, el nombre, el año 
 entra = anon.post(reg, data=datos)
 rosa_r = uno("SELECT * FROM cuentas WHERE cif = 'R001'") or {}
 caso("El estudiante crea su cuenta y queda en la clase del código, con la contraseña cifrada",
-     rosa_r.get("nombre") == "Rosa Registro" and rosa_r["rol"] == "estudiante" and rosa_r["clase_id"] == KLASE
+     rosa_r.get("nombre") == "Rosa Registro" and rosa_r["rol"] == "estudiante" and clases_de(rosa_r["id"]) == {KLASE}
      and "mi-clave-123" not in rosa_r["clave_hash"] and rosa_r["correo"] == "rosa@uam.edu.ni" and rosa_r["anio"] == 3)
 caso("Al registrarse queda dentro del sistema como estudiante, sin pacientes de nadie",
      entra.status_code == 302 and "Rosa Registro (Estudiante)" in texto(anon.get("/menu"))
@@ -758,7 +769,7 @@ m.app.test_client().post(f"/registro/{codigos[3]}", data={**datos, "cif": "R005"
 caso("Pasada la fecha el código vence", cuantos("cuentas") == 7 and "ya venció" in texto(m.app.test_client().get(f"/registro/{codigos[3]}")))
 caso("El profesor ve quiénes entraron a su clase y los códigos usados",
      all(t in texto(profe.get(f"/clases/{KLASE}")) for t in ("Rosa Registro", "Grace Alvarado", "usados")))
-# Con el QR de otro profesor, el estudiante pasa a esa clase (un estudiante está en una clase a la vez)
+# Con el QR de otro profesor, el estudiante queda inscrito también en esa clase (modelo v15: varias clases)
 gustavo.post("/clases", data={"nombre": "Periodoncia I", "periodo": "2026-II"})
 OTRA = uno("SELECT id FROM clases WHERE nombre = 'Periodoncia I'")["id"]
 gustavo.post(f"/clases/{OTRA}", data={"cantidad": "2", "dias": "7"})
@@ -766,9 +777,16 @@ de_otra = [r["codigo"] for r in base.execute("SELECT codigo FROM invitaciones WH
 r001 = cliente("R001")
 r001.post("/", data={"cif": "R001", "clave": "mi-clave-123"})
 r001.post(f"/registro/{de_otra[0]}", data={"accion": "unirse"})
-caso("Con el código de otro profesor el estudiante pasa a esa clase y queda en la bitácora de dónde venía",
-     uno("SELECT clase_id FROM cuentas WHERE cif = 'R001'")["clase_id"] == OTRA
-     and uno("SELECT 1 FROM bitacora WHERE cif_registrado = 'R001' AND detalle LIKE %s", f"%clase {OTRA} (antes: {KLASE})"))
+caso("Con el código de otro profesor el estudiante queda en las dos clases y la bitácora lo anota",
+     clases_de(rosa_r["id"]) == {KLASE, OTRA}
+     and uno("SELECT 1 FROM bitacora WHERE cif_registrado = 'R001' AND detalle LIKE %s", f"%se inscribió en la clase {OTRA}"))
+caso("Su inicio muestra sus dos clases", all(t in texto(r001.get("/menu")) for t in ("Operatoria II", "Periodoncia I")))
+caso("Los dos profesores lo ven entre los estudiantes de su clase",
+     "Rosa Registro" in texto(profe.get(f"/clases/{KLASE}")) and "Rosa Registro" in texto(gustavo.get(f"/clases/{OTRA}")))
+r001.post(f"/registro/{de_otra[1]}", data={"accion": "unirse"})
+caso("Con otro código de una clase en que ya está, no se inscribe dos veces ni gasta el código",
+     uno("SELECT usada_en FROM invitaciones WHERE codigo = %s", de_otra[1])["usada_en"] is None
+     and "Ya está inscrito en esa clase" in texto(r001.get("/menu")))
 anon2 = m.app.test_client()
 anon2.post(f"/registro/{de_otra[1]}", data={"accion": "entrar"})
 anon2.post("/", data={"cif": "00000009", "clave": "otra-clave-2"})
@@ -780,20 +798,19 @@ vistos = lambda c: texto(c.get("/pacientes"))  # noqa: E731
 caso("El profesor de la clase ve a los pacientes de su estudiante y otro profesor no (RNF06)",
      "Luis Pérez" in vistos(profe) and "Luis Pérez" not in vistos(gustavo))
 grace.post("/cuentas/00000005", data={"accion": "datos", "nombre": "X", "rol": "estudiante", "correo": "x@uam.edu.ni",
-                                      "anio": "4", "clase": OTRA})
-caso("Solo la Facultad cambia la clase de un estudiante en su ficha",
-     uno("SELECT clase_id FROM cuentas WHERE id = %s", GABRIEL)["clase_id"] == KLASE)
+                                      "anio": "4", "clases": OTRA})
+caso("Solo la Facultad cambia las clases de un estudiante en su ficha", clases_de(GABRIEL) == {KLASE})
 admin.post("/cuentas/00000005", data={"accion": "datos", "nombre": "Gabriel Espinoza", "rol": "estudiante",
-                                      "correo": "gabriel@uam.edu.ni", "anio": "4", "clase": OTRA})
-caso("La Facultad pone correo, año y clase en la ficha de la cuenta",
-     uno("SELECT correo, anio, clase_id FROM cuentas WHERE id = %s", GABRIEL)
-     == {"correo": "gabriel@uam.edu.ni", "anio": 4, "clase_id": OTRA})
+                                      "correo": "gabriel@uam.edu.ni", "anio": "4", "clases": OTRA})
+caso("La Facultad pone correo, año y clases en la ficha de la cuenta",
+     uno("SELECT correo, anio FROM cuentas WHERE id = %s", GABRIEL) == {"correo": "gabriel@uam.edu.ni", "anio": 4}
+     and clases_de(GABRIEL) == {OTRA})
 caso("Al cambiar de clase, sus pacientes pasan a verse por el profesor de la clase nueva",
      "Luis Pérez" in vistos(gustavo) and "Luis Pérez" not in vistos(profe))
 caso("Lo que su profesor anterior ya aprobó sigue aprobado",
      paciente()["aprobado_por_id"] == PROFE and uno("SELECT aprobado_por_id FROM tratamientos WHERE id = %s", hecho)["aprobado_por_id"] == PROFE)
 admin.post("/cuentas/00000005", data={"accion": "datos", "nombre": "Gabriel Espinoza", "rol": "estudiante",
-                                      "correo": "gabriel@uam.edu.ni", "anio": "4", "clase": KLASE})
+                                      "correo": "gabriel@uam.edu.ni", "anio": "4", "clases": KLASE})
 admin.post("/cuentas/00000005", data={"accion": "datos", "nombre": "Gabriel Espinoza", "rol": "estudiante",
                                       "correo": "gabriel@uam.edu.ni", "anio": ""})
 caso("Un estudiante sin año de la carrera no se guarda", uno("SELECT anio FROM cuentas WHERE id = %s", GABRIEL)["anio"] == 4)
