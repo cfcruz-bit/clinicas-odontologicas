@@ -146,6 +146,14 @@ app.config.update(SESSION_COOKIE_SAMESITE="Lax", SESSION_COOKIE_SECURE="FLY_APP_
                   # la foto presencial de un celular pesa unos MB; se achica antes de guardarla
                   MAX_CONTENT_LENGTH=12_000_000)
 
+# Al vencer los 15 min el navegador borra la sesion y el servidor ya no sabe que alguien habia entrado. Esta marca
+# (sin datos) queda al entrar: si llega sin sesion, la pantalla de entrada explica por que se cerro
+HUBO_SESION = "hubo_sesion"
+
+def marcar_sesion(respuesta):
+    respuesta.set_cookie(HUBO_SESION, "1", httponly=True, samesite="Lax", secure=app.config["SESSION_COOKIE_SECURE"])
+    return respuesta
+
 FORMATO = "%d/%m/%Y"  # las fechas se muestran como dd/mm/aaaa; se eligen en el calendario
 MANAGUA = timezone(timedelta(hours=-6))  # Nicaragua no cambia de horario; el servidor esta en UTC
 GRUPOS = {1: "Clínicas pregrado", 2: "Clínicas posgrado"}  # valor de salas.en_sala
@@ -887,6 +895,13 @@ def exigir_sesion():
 @app.route("/", methods=["GET", "POST"])
 def entrar():
     datos = {"cif": "", "error_cif": "", "error_clave": "", "aviso": ""}
+    cerrada = request.method == "GET" and request.cookies.get(HUBO_SESION) and quien() is None
+    if cerrada:
+        minutos = int(app.permanent_session_lifetime.total_seconds() // 60)
+        datos["aviso"] = ("Su sesión se cerró porque la Facultad desactivó esta cuenta. Consulte con la Facultad."
+                          if session.pop("cuenta", None) else
+                          f"Su sesión se cerró porque pasaron {minutos} minutos sin usar el sistema. "
+                          "Así nadie más puede ver sus datos en una computadora compartida. Entre de nuevo.")
     if request.method == "POST":
         cif = request.form.get("cif", "").strip()
         clave = request.form.get("clave", "")
@@ -909,7 +924,7 @@ def entrar():
                 session["cuenta"] = cuenta["id"]
                 anotar("Entró al sistema")
                 destino = session.pop("codigo_clase", None)  # venia de escanear el QR de una clase
-                return redirect(url_for("registro", codigo=destino) if destino else url_for("menu"))
+                return marcar_sesion(redirect(url_for("registro", codigo=destino) if destino else url_for("menu")))
             else:
                 datos["aviso"] = "CIF o contraseña incorrectos."
                 if cuenta and sql("UPDATE cuentas SET fallos = fallos + 1 WHERE id = %s RETURNING fallos",
@@ -920,7 +935,10 @@ def entrar():
                            cuenta["id"])
                     datos["aviso"] = (f"Demasiados intentos fallidos. La cuenta queda bloqueada "
                                       f"{MINUTOS_BLOQUEO} min.")
-    return render_template("inicio-de-sesion.html", **datos)
+    respuesta = app.make_response(render_template("inicio-de-sesion.html", **datos))
+    if cerrada:
+        respuesta.delete_cookie(HUBO_SESION)  # el aviso sale una sola vez
+    return respuesta
 
 
 def citas_de(condicion, *args, orden="c.inicio"):
@@ -2189,7 +2207,7 @@ def registro(codigo):
                 session["cuenta"] = cid
                 anotar(f"Creó su cuenta con un código de la clase {k['nombre']}")
                 flash("Cuenta creada. La próxima vez entre con su CIF y la contraseña que acaba de crear.", "ok")
-                return redirect(url_for("menu"))
+                return marcar_sesion(redirect(url_for("menu")))
     return render_template("registro-de-estudiante.html", **datos, invitacion=invitacion, k=k, yo=yo, clave_minima=CLAVE_MINIMA,
                            anios=ANIOS, cif_maximo=CIF_MAXIMO, nombre_maximo=NOMBRE_MAXIMO)
 
@@ -2454,7 +2472,9 @@ def privacidad():
 @app.route("/salir")
 def salir():
     session.clear()
-    return redirect(url_for("entrar"))
+    respuesta = redirect(url_for("entrar"))
+    respuesta.delete_cookie(HUBO_SESION)  # salió por su cuenta: no hay nada que avisar
+    return respuesta
 
 
 if __name__ == "__main__":
