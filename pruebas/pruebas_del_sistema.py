@@ -99,7 +99,17 @@ caso("Pasado el bloqueo se entra con la clave correcta",
 caso("El nombre del usuario sale en la cabecera, no solo el rol", "Grace Alvarado" in texto(grace.get("/menu")))
 entrada = m.app.test_client().post("/", data={"cif": "00000002", "clave": "uam2026"})
 caso("La sesion se cierra sola a los 15 minutos sin uso (RNF05)",
-     m.app.permanent_session_lifetime.total_seconds() == 900 and "Expires=" in entrada.headers["Set-Cookie"])
+     m.app.permanent_session_lifetime.total_seconds() == 900
+     and any(c.startswith("session=") and "Expires=" in c for c in entrada.headers.getlist("Set-Cookie")))
+vence = cliente("00000002")
+with vence.session_transaction() as s:
+    s.clear()  # lo que pasa cuando el navegador borra la sesion a los 15 min
+caso("Si la sesion vence, la entrada dice por que se cerro",
+     "pasaron 15 minutos sin usar el sistema" in texto(vence.get("/pacientes", follow_redirects=True)))
+caso("Ese aviso sale una sola vez", "pasaron 15 minutos" not in texto(vence.get("/")))
+sale = cliente("00000002")
+sale.get("/salir")
+caso("Quien sale con el boton no ve el aviso de sesion vencida", "pasaron 15 minutos" not in texto(sale.get("/")))
 
 # ---- Clases y códigos QR: el profesor crea su clase y cada estudiante entra con un código de un solo uso
 caso("Sin clase, el estudiante ve el aviso de pedirle el código a su profesor",
