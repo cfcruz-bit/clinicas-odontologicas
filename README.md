@@ -25,12 +25,12 @@ Funciona en computadora, tableta y celular, desde el navegador y sin instalar na
 
 | Estudiante | Profesor | Facultad |
 |---|---|---|
-| Entra a la clase de su profesor con un código QR | Crea sus clases y los códigos QR de sus estudiantes | Crea y administra las cuentas |
+| Entra al grupo de su profesor con un código QR | Genera los códigos QR de sus grupos | Crea las cuentas y los grupos |
 | Registra pacientes y llena la historia clínica | Aprueba o rechaza pacientes con observaciones | Asigna los turnos clínicos |
 | Toma el consentimiento firmado en la tableta | Aprueba las citas y los tratamientos de sus estudiantes | Lleva el plano de las 50 clínicas y sus fallas |
 | Llena el odontograma con fotos y radiografías | Revisa y aprueba los odontogramas | Maneja el tarifario, los pagos y el inventario |
 | Agenda citas sin choques de clínica ni de horario | Genera órdenes de cobro y firma los recibos | Consulta la bitácora de todo lo que pasa en el sistema |
-| Envía recordatorios por WhatsApp | Ve solo a los estudiantes de sus clases | Ve todo el sistema |
+| Envía recordatorios por WhatsApp | Ve solo a los estudiantes de sus grupos | Ve todo el sistema |
 
 ## El recorrido de un paciente
 

@@ -61,13 +61,13 @@ ROLES = {"profesor": "Profesor", "estudiante": "Estudiante", "facultad": "Facult
 MENUS = {"estudiante": [("Inicio", "menu"), ("Mis pacientes", "pacientes"), ("Mis citas", "citas"), ("Clínicas", "salas"),
                         ("Materiales", "materiales"), ("Hoja de control", "control"), ("Comentarios", "comentarios")],
          # El profesor supervisa: sus clases, las citas y tratamientos de sus estudiantes y los recibos
-         "profesor": [("Inicio", "menu"), ("Mis clases", "clases"), ("Pacientes", "pacientes"), ("Citas", "citas"),
+         "profesor": [("Inicio", "menu"), ("Mis grupos", "clases"), ("Pacientes", "pacientes"), ("Citas", "citas"),
                       ("Clínicas", "salas"), ("Hoja de control", "control"), ("Bitácora", "bitacora"),
                       ("Comentarios", "comentarios")],
          "facultad": [("Inicio", "menu"), ("Pacientes", "pacientes"), ("Citas", "citas"), ("Clínicas", "salas"),
                       ("Tarifario", "tarifario"), ("Inventario", "inventario"), ("Cuentas", "administrar_cuentas"),
-                      ("Clases", "clases"), ("Hoja de control", "control"), ("Bitácora", "bitacora")]}
-QUE_HACE = {"estudiante": ["Entrar a la clase de su profesor con el código QR que él le da",
+                      ("Grupos", "clases"), ("Hoja de control", "control"), ("Bitácora", "bitacora")]}
+QUE_HACE = {"estudiante": ["Entrar al grupo de su profesor con el código QR que él le da",
                            "Registrar a sus pacientes y la razón por la que vienen",
                            "Agendar sus citas (las aprueba su profesor), confirmarlas, reprogramarlas o cancelarlas",
                            "Marcar si el paciente llegó a su cita o no se presentó",
@@ -76,14 +76,14 @@ QUE_HACE = {"estudiante": ["Entrar a la clase de su profesor con el código QR q
                            "Pedir materiales a proveeduría",
                            "Recoger la firma del paciente en el consentimiento informado e imprimirlo",
                            "Subir la foto de cada recibo de pago y entregar impresa la hoja de control"],
-            "profesor": ["Crear sus clases y los códigos QR con los que entran sus estudiantes",
+            "profesor": ["Generar los códigos QR con los que sus estudiantes entran a sus grupos",
                          "Aprobar a los pacientes que registra cada estudiante o rechazarlos con una observación",
                          "Aprobar las citas que agendan sus estudiantes, o agendarlas él mismo (ya aprobadas)",
                          "Aprobar los tratamientos que realizan sus estudiantes",
                          "Aprobar el odontograma o devolverlo con lo que hay que corregir",
                          "Generar la orden de cobro de un paciente y firmar los recibos de pago",
                          "Revisar la bitácora del sistema"],
-            "facultad": ["Crear, corregir y desactivar las cuentas, y poner a un estudiante en una clase",
+            "facultad": ["Crear, corregir y desactivar las cuentas, crear los grupos y poner a un estudiante en un grupo",
                          "Entregar los materiales que piden los estudiantes y llevar las entradas y salidas del inventario",
                          "Administrar las clínicas, el tarifario y resolver las fallas reportadas",
                          "Generar las órdenes de cobro y registrar los pagos de los pacientes",
@@ -1355,7 +1355,7 @@ def citas():
         if not (p and razon):
             flash("Elija el paciente, la fecha, la hora, la clínica y la razón de la cita.", "error")
         elif rol == "profesor" and not es_profesor_de(yo, p["estudiante_id"]):
-            flash("Solo puede agendar citas de los estudiantes de sus clases.", "error")
+            flash("Solo puede agendar citas de los estudiantes de sus grupos.", "error")
         elif error := error_de_cita(rango, sala_id, p["id"], p["estudiante_id"]):
             flash(error, "error")
         else:
@@ -2016,7 +2016,7 @@ def cuenta(cif):
             elif c["id"] == yo and f["rol"] != rol:
                 flash("No puede cambiar el rol de su propia cuenta.", "error")
             elif not elegidas <= {k["id"] for k in clases}:
-                flash("Elija las clases de la lista.", "error")
+                flash("Elija los grupos de la lista.", "error")
             else:
                 estudiante = f["rol"] == "estudiante"
                 with bd().transaction():
@@ -2033,7 +2033,7 @@ def cuenta(cif):
                             " (SELECT 1 FROM inscripciones WHERE estudiante_id = %s AND clase_id = %s)", c["id"], kid, c["id"], kid)
                     nombres = [f"{k['nombre']} ({k['profesor']})" for k in clases if k["id"] in elegidas]
                     anotar(f"Corrigió la cuenta {cif}: {f['nombre']}, {ROLES[f['rol']]}"
-                           + (", clases " + ", ".join(nombres) if nombres else ""))
+                           + (", grupos " + ", ".join(nombres) if nombres else ""))
                 flash(f"Cuenta de {f['nombre']} guardada.", "ok")
         elif accion == "turno" and c["rol"] == "estudiante":
             dia = request.form.get("dia", type=int)
@@ -2071,29 +2071,34 @@ def qr(direccion):
     return "data:image/svg+xml;base64," + base64.b64encode(renderSVG.drawToString(dibujo).encode()).decode()
 
 
-@app.route("/clases", methods=["GET", "POST"])
+@app.route("/grupos", methods=["GET", "POST"])
 def clases():
-    """Las clases. El profesor crea las suyas (nombre y periodo); la Facultad las ve todas."""
+    """Los grupos. Solo la Facultad los crea (nombre, periodo y profesor) y los ve todos; el profesor ve los suyos."""
     yo, _, rol = quien()
     if rol == "estudiante":
         return redirect(url_for("menu"))
-    if request.method == "POST" and rol == "profesor":
+    profesores = sql("SELECT id, nombre FROM cuentas WHERE rol = 'profesor' AND activa ORDER BY nombre").fetchall()
+    if request.method == "POST" and rol == "facultad":
         nombre, periodo = request.form.get("nombre", "").strip(), request.form.get("periodo", "").strip().upper()
+        profesor = request.form.get("profesor", type=int)
         if not nombre or len(nombre) > NOMBRE_MAXIMO or not PERIODO.fullmatch(periodo):
-            flash("Escriba el nombre de la clase y su periodo, por ejemplo 2026-II.", "error")
+            flash("Escriba el nombre del grupo y su periodo, por ejemplo 2026-II.", "error")
+        elif profesor not in {f["id"] for f in profesores}:
+            flash("Elija el profesor del grupo de la lista.", "error")
         elif sql("SELECT 1 FROM clases WHERE nombre = %s AND periodo = %s AND profesor_id = %s",
-                 nombre, periodo, yo).fetchone():
-            flash("Ya tiene una clase con ese nombre en ese periodo.", "error")
+                 nombre, periodo, profesor).fetchone():
+            flash("Ese profesor ya tiene un grupo con ese nombre en ese periodo.", "error")
         else:
             kid = sql("INSERT INTO clases (nombre, periodo, profesor_id) VALUES (%s, %s, %s) RETURNING id",
-                      nombre, periodo, yo).fetchone()["id"]
-            anotar(f"Creó la clase {nombre} ({periodo})")
+                      nombre, periodo, profesor).fetchone()["id"]
+            anotar(f"Creó el grupo {nombre} ({periodo}) de {nombre_de(profesor)}")
             return redirect(url_for("clase", kid=kid))
         return redirect(url_for("clases"))
     ahora = datetime.now(MANAGUA)
     periodo = f"{ahora.year}-{'I' if ahora.month <= 6 else 'II'}"
-    return render_template("clases.html", **comun(), periodo=periodo, nombre_maximo=NOMBRE_MAXIMO, clases=sql(
-        CLASES + " WHERE %s OR k.profesor_id = %s ORDER BY k.periodo DESC, k.nombre", rol == "facultad", yo).fetchall())
+    return render_template("clases.html", **comun(), periodo=periodo, nombre_maximo=NOMBRE_MAXIMO, profesores=profesores,
+                           clases=sql(CLASES + " WHERE %s OR k.profesor_id = %s ORDER BY k.periodo DESC, k.nombre",
+                                      rol == "facultad", yo).fetchall())
 
 
 # Cada codigo QR de una clase con su estado: se usa una sola vez y vence
@@ -2102,7 +2107,7 @@ INVITACIONES = ("SELECT i.*, to_char(i.vence_en AT TIME ZONE 'America/Managua', 
                 " ELSE 'Disponible' END AS estado FROM invitaciones i")
 
 
-@app.route("/clases/<int:kid>", methods=["GET", "POST"])
+@app.route("/grupos/<int:kid>", methods=["GET", "POST"])
 def clase(kid):
     """Una clase: sus estudiantes y sus códigos QR. El profesor genera códigos (cada uno sirve una sola vez) y
     los imprime o proyecta para que sus estudiantes entren a la clase."""
@@ -2121,7 +2126,7 @@ def clase(kid):
                 for _ in range(cuantos):
                     sql("INSERT INTO invitaciones (codigo, clase_id, vence_en) VALUES (%s, %s, now() + %s * interval '1 day')",
                         secrets.token_urlsafe(9), kid, dias)
-                anotar(f"Generó {cuantos} códigos QR de la clase {k['nombre']} ({k['periodo']}), por {dias} días")
+                anotar(f"Generó {cuantos} códigos QR del grupo {k['nombre']} ({k['periodo']}), por {dias} días")
             flash(f"{cuantos} códigos generados. Cada uno sirve para un estudiante.", "ok")
         return redirect(url_for("clase", kid=kid))
     codigos = sql(INVITACIONES + " WHERE i.clase_id = %s ORDER BY i.usada_en NULLS FIRST, i.id", kid).fetchall()
@@ -2136,6 +2141,11 @@ def clase(kid):
                                kid).fetchall())
 
 
+def error_de_la_base(e):
+    """El mensaje de un RAISE de la base. La base ya desplegada todavia dice "clase": en pantalla es "grupo"."""
+    return str(e.diag.message_primary or e).replace("clases", "grupos").replace("esa clase", "ese grupo")
+
+
 def usar_codigo(codigo, cuenta_id):
     """Inscribe al estudiante en la clase del código (la base lo hace en una sola operación y lo anota en la bitácora).
     Devuelve el error para mostrar, o None si entró."""
@@ -2143,7 +2153,7 @@ def usar_codigo(codigo, cuenta_id):
         with bd().transaction():
             sql("SELECT usar_invitacion(%s, %s)", codigo, cuenta_id)
     except psycopg.errors.RaiseException as e:
-        return str(e.diag.message_primary or e)
+        return error_de_la_base(e)
     return None
 
 
@@ -2165,7 +2175,7 @@ def registro(codigo):
             if error := usar_codigo(codigo, yo[0]):
                 flash(error, "error")
                 return redirect(url_for("registro", codigo=codigo))
-            flash(f"Quedó inscrito en la clase {k['nombre']} de {k['profesor']}.", "ok")
+            flash(f"Quedó inscrito en el grupo {k['nombre']} de {k['profesor']}.", "ok")
             return redirect(url_for("menu"))
         cif, nombre, correo = (request.form.get(c, "").strip() for c in ("cif", "nombre", "correo"))
         anio = request.form.get("anio", type=int)
@@ -2199,13 +2209,13 @@ def registro(codigo):
             except psycopg.errors.UniqueViolation:  # otro la creó con ese CIF o correo en el mismo instante
                 errores["cif"] = ya_existe
             except psycopg.errors.RaiseException as e:  # el código se usó o venció mientras llenaba el formulario
-                flash(str(e.diag.message_primary or e), "error")
+                flash(error_de_la_base(e), "error")
             else:
                 g.pop("cuentas", None)  # para que la sesión ya encuentre la cuenta nueva
                 session.clear()
                 session.permanent = True
                 session["cuenta"] = cid
-                anotar(f"Creó su cuenta con un código de la clase {k['nombre']}")
+                anotar(f"Creó su cuenta con un código del grupo {k['nombre']}")
                 flash("Cuenta creada. La próxima vez entre con su CIF y la contraseña que acaba de crear.", "ok")
                 return marcar_sesion(redirect(url_for("menu")))
     return render_template("registro-de-estudiante.html", **datos, invitacion=invitacion, k=k, yo=yo, clave_minima=CLAVE_MINIMA,

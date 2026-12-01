@@ -2,8 +2,8 @@
 {% block titulo %}Pacientes - Clínicas Odontológicas{% endblock %}
 {% block contenido %}
   {% if es_rol == "estudiante" %}
-  {% if sin_clase %}<div class="mensaje aviso">Todavía no está en ninguna clase: puede registrar pacientes, pero ningún
-    profesor los podrá aprobar hasta que entre a su clase con el código QR que le da su profesor.</div>{% endif %}
+  {% if sin_clase %}<div class="mensaje aviso">Todavía no está en ningún grupo: puede registrar pacientes, pero ningún
+    profesor los podrá aprobar hasta que entre a su grupo con el código QR que le da su profesor.</div>{% endif %}
   <h2>Registrar paciente</h2>
   <form method="post">
     <input type="hidden" name="accion" value="registrar">
@@ -24,7 +24,7 @@
     </fieldset>
   </form>
   {% elif es_rol == "profesor" %}
-  <p class="tenue">Aquí están los pacientes de los estudiantes de sus clases: los aprueba o los rechaza con una observación.</p>
+  <p class="tenue">Aquí están los pacientes de los estudiantes de sus grupos: los aprueba o los rechaza con una observación.</p>
   {% endif %}
 
   <h2>{{ "Mis pacientes" if es_rol == "estudiante" else "Pacientes" }}</h2>
@@ -86,7 +86,7 @@
           </td>
         </tr>
         {% else %}
-        <tr><td class="vacio" colspan="9">{% if buscar %}<b>Ningún paciente coincide con «{{ buscar }}»</b>Revise lo que escribió o <a href="{{ url_for('pacientes') }}">vea todos</a>.{% elif es_rol == "estudiante" %}<b>Todavía no tiene pacientes</b>Registre el primero con el formulario de arriba.{% elif es_rol == "profesor" %}<b>Todavía no hay pacientes</b>Aparecen aquí los de los estudiantes que entraron a sus clases.{% else %}<b>Todavía no hay pacientes</b>Aparecen aquí cuando un estudiante registra uno.{% endif %}</td></tr>
+        <tr><td class="vacio" colspan="9">{% if buscar %}<b>Ningún paciente coincide con «{{ buscar }}»</b>Revise lo que escribió o <a href="{{ url_for('pacientes') }}">vea todos</a>.{% elif es_rol == "estudiante" %}<b>Todavía no tiene pacientes</b>Registre el primero con el formulario de arriba.{% elif es_rol == "profesor" %}<b>Todavía no hay pacientes</b>Aparecen aquí los de los estudiantes que entraron a sus grupos.{% else %}<b>Todavía no hay pacientes</b>Aparecen aquí cuando un estudiante registra uno.{% endif %}</td></tr>
         {% endfor %}
       </tbody>
     </table>

@@ -18,7 +18,7 @@
       <tbody>
         {% for c in lista %}
         <tr>
-          <td>{{ c.cif }}</td><td>{{ c.nombre }}<br><span class="{{ 'amarillo' if c.correo.endswith(correo_pendiente) else 'tenue' }}">{{ 'Correo pendiente' if c.correo.endswith(correo_pendiente) else c.correo }}</span></td><td>{{ roles[c.rol] }}{% if c.anio %}, {{ c.anio }}.º año{% endif %}{% if c.clase %}<br><span class="tenue">Clase: {{ c.clase }}</span>{% endif %}</td>
+          <td>{{ c.cif }}</td><td>{{ c.nombre }}<br><span class="{{ 'amarillo' if c.correo.endswith(correo_pendiente) else 'tenue' }}">{{ 'Correo pendiente' if c.correo.endswith(correo_pendiente) else c.correo }}</span></td><td>{{ roles[c.rol] }}{% if c.anio %}, {{ c.anio }}.º año{% endif %}{% if c.clase %}<br><span class="tenue">Grupo: {{ c.clase }}</span>{% endif %}</td>
           <td class="{{ 'tenue' if not c.activa else ('rojo' if c.bloqueada else 'verde') }}">
             {{ "Desactivada" if not c.activa else ("Bloqueada hasta las " ~ c.bloqueada if c.bloqueada else "Activa") }}</td>
           <td class="acciones">
@@ -37,8 +37,8 @@
     </table>
   </div>
 
-  <p class="tenue">Los estudiantes también crean su propia cuenta con el código QR de la clase de su profesor
-     (pestaña Clases).</p>
+  <p class="tenue">Los estudiantes también crean su propia cuenta con el código QR del grupo de su profesor
+     (pestaña Grupos).</p>
   <form method="post">
     <input type="hidden" name="accion" value="crear">
     <fieldset>

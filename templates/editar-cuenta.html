@@ -13,11 +13,11 @@
       <div class="campo"><span>Correo: *</span><input type="email" name="correo" value="{{ c.correo }}" maxlength="120" required></div>
       <div class="campo"><span>Año de la carrera:</span>
         <select name="anio"><option value="">—</option>{% for a in anios %}<option value="{{ a }}"{{ ' selected' if c.anio == a }}>{{ a }}.º año</option>{% endfor %}</select></div>
-      <div class="campo"><span>Clases:</span>
-        <div>{% for k in clases %}<label><input type="checkbox" name="clases" value="{{ k.id }}"{{ ' checked' if k.id in inscritas }}> {{ k.nombre }} ({{ k.periodo }}) · {{ k.profesor }}</label><br>{% else %}<span class="tenue">Todavía no hay clases.</span>{% endfor %}</div></div>
-      <p class="tenue">El año de la carrera y las clases son solo de los estudiantes; el año es obligatorio para ellos.
-         Un estudiante puede estar en varias clases; el profesor de cualquiera de ellas aprueba sus pacientes, citas y
-         tratamientos. Normalmente el estudiante entra solo a cada clase con el código QR de su profesor.</p>
+      <div class="campo"><span>Grupos:</span>
+        <div>{% for k in clases %}<label><input type="checkbox" name="clases" value="{{ k.id }}"{{ ' checked' if k.id in inscritas }}> {{ k.nombre }} ({{ k.periodo }}) · {{ k.profesor }}</label><br>{% else %}<span class="tenue">Todavía no hay grupos.</span>{% endfor %}</div></div>
+      <p class="tenue">El año de la carrera y los grupos son solo de los estudiantes; el año es obligatorio para ellos.
+         Un estudiante puede estar en varios grupos; el profesor de cualquiera de ellos aprueba sus pacientes, citas y
+         tratamientos. Normalmente el estudiante entra solo a cada grupo con el código QR de su profesor.</p>
       <div class="acciones"><button class="btn">Guardar</button></div>
     </fieldset>
   </form>
@@ -39,9 +39,9 @@
     <input type="time" name="hasta" required min="{{ apertura }}" max="{{ cierre }}" aria-label="Hasta">
     <button class="btn chico">Agregar turno</button></form>
   {% elif c.rol == "profesor" %}
-  <h2>Sus clases</h2>
+  <h2>Sus grupos</h2>
   {% if sus_clases %}<ul>{% for k in sus_clases %}<li><a href="{{ url_for('clase', kid=k.id) }}">{{ k.nombre }} ({{ k.periodo }})</a>
     <span class="tenue">· {{ k.estudiantes }} {{ "estudiante" if k.estudiantes == 1 else "estudiantes" }}</span></li>{% endfor %}</ul>
-  {% else %}<p class="tenue">Todavía no ha creado clases. Las crea el profesor desde su pestaña «Mis clases».</p>{% endif %}
+  {% else %}<p class="tenue">Todavía no tiene grupos. Los crea la Facultad desde la pestaña «Grupos».</p>{% endif %}
   {% endif %}
 {% endblock %}
