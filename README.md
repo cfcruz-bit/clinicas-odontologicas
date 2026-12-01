@@ -19,7 +19,7 @@ profesor supervisa y aprueba cada paso, y la Facultad administra las clínicas, 
 
 Funciona en computadora, tableta y celular, desde el navegador y sin instalar nada.
 
-![Plano de las clínicas](documentacion/guia-de-uso/capturas-de-pantalla/09-salas-facultad.png)
+![Plano de las clínicas](documentacion/capturas/09-salas-facultad.png)
 
 ## Quién lo usa
 
@@ -42,9 +42,9 @@ Funciona en computadora, tableta y celular, desde el navegador y sin instalar na
 6. **Cobro.** El profesor genera la orden de cobro y la Facultad registra los pagos.
 7. **Alta.** El paciente sale con sus indicaciones y su expediente completo queda disponible en PDF.
 
-| Odontograma | Expediente | En el celular |
-|---|---|---|
-| ![Odontograma](documentacion/guia-de-uso/capturas-de-pantalla/14-odontograma.png) | ![Expediente](documentacion/guia-de-uso/capturas-de-pantalla/04-expediente.png) | ![Celular](documentacion/guia-de-uso/capturas-de-pantalla/24-pacientes-celular.png) |
+| Expediente | En el celular |
+|---|---|
+| ![Expediente](documentacion/capturas/04-expediente.png) | ![Celular](documentacion/capturas/24-pacientes-celular.png) |
 
 ## Seguridad y datos de pacientes
 
@@ -65,7 +65,6 @@ por la API de WhatsApp Business.
 
 | Documento | Contenido |
 |---|---|
-| [Guía de uso](documentacion/guia-de-uso/guia-de-defensa.pdf) | Recorrido del sistema en 15 minutos, con capturas |
 | [Diagrama de casos de uso](documentacion/diagramas/diagrama-casos-de-uso.png) | Qué hace cada tipo de usuario |
 | [Diagrama entidad-relación](documentacion/diagramas/diagrama-entidad-relacion.png) | Modelo de datos |
 | [Plan de pruebas](documentacion/pruebas/plan-de-pruebas.md) | Usabilidad, rendimiento, portabilidad y disponibilidad |

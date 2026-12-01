@@ -2,3 +2,6 @@ __pycache__/
 .env
 .venv/
 archivos/
+
+# Guía de la defensa: se queda solo en la computadora de cada quien
+documentacion/guia-de-uso/
