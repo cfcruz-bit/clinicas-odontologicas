@@ -19,6 +19,12 @@
     {% for r in revisar %}<a href="{{ url_for('odontograma', pid=r.id) }}">{{ r.nombre }}</a> ({{ nombre_de(r.estudiante_id) }}){{ ', ' if not loop.last else '.' }}{% endfor %}
   </div>
   {% endif %}
+  {% if revisar_perio %}
+  <div class="mensaje aviso">
+    Periodontogramas que esperan su revisión:
+    {% for r in revisar_perio %}<a href="{{ url_for('periodontograma', pid=r.id) }}">{{ r.nombre }}</a> ({{ nombre_de(r.estudiante_id) }}){{ ', ' if not loop.last else '.' }}{% endfor %}
+  </div>
+  {% endif %}
   {% if solicitudes_pendientes %}
   <div class="mensaje aviso">
     {{ "Hay 1 solicitud de material" if solicitudes_pendientes == 1 else "Hay %d solicitudes de material"|format(solicitudes_pendientes) }}
@@ -58,7 +64,7 @@
     sin grupo, ningún profesor puede aprobar sus pacientes ni sus citas.</div>
   {% endif %}
   <h2>Hola, {{ nombre }}</h2>
-  {% if clases %}<p>{{ "Su grupo" if clases|length == 1 else "Sus grupos" }}: {% for k in clases %}<b>{{ k.nombre }}</b> ({{ k.periodo }}) con {{ k.profesor }}{{ "; " if not loop.last else "." }}{% endfor %}</p>{% endif %}
+  {% if clases %}<p>{{ "Su grupo" if clases|length == 1 else "Sus grupos" }}: {% for k in clases %}<b>{{ k.nombre }}</b> ({{ k.periodo }}) con {{ k.profesor }}{% if k.subgrupo %}, subgrupo <b>{{ k.subgrupo }}</b> con {{ k.profesor_subgrupo }}{% endif %}{{ "; " if not loop.last else "." }}{% endfor %}</p>{% endif %}
   {% if citas_por_aprobar %}
   <h2>Citas por aprobar</h2>
   <ul>{% for c in citas_por_aprobar %}<li>{{ c.fecha|dmy }} {{ c.hora }} · <a href="{{ url_for('expediente', pid=c.paciente_id) }}">{{ c.paciente }}</a>

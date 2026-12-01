@@ -20,6 +20,7 @@
         · Consentimiento informado: {% if p.firma %}<span class="verde">Firmado</span>{% else %}<span class="amarillo">Falta firma</span>{% endif %}
         · Historia clínica: {% if h.completa %}<span class="verde">Completa</span>{% else %}<span class="amarillo">Borrador</span>{% endif %}
         · Odontograma: <span class="{{ 'verde' if p.odonto_revision == 'aprobada' else 'amarillo' }}">{{ revisiones[p.odonto_revision] }}</span>
+        · Periodontograma: <span class="{{ 'verde' if p.perio_revision == 'aprobada' else 'amarillo' }}">{{ revisiones[p.perio_revision] }}</span>
       </div>
       {% if p.rechazo and not p.aprobado %}<div class="mensaje error">Observación del profesor: {{ p.rechazo }}</div>{% endif %}
     </div>

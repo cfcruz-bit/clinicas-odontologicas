@@ -123,7 +123,7 @@ CREATE TABLE historias (
 );
 
 -- Lo de cada cara del diente (tabla caras), el periodontograma (tabla periodonto) y los estados implante y
--- fractura están en odontograma-y-periodontograma.sql, que se corre después de este archivo.
+-- fractura están en modelo-v16.sql, que se corre después de este archivo (también los subgrupos).
 CREATE TABLE dientes (
     paciente_id  int NOT NULL REFERENCES pacientes (id) ON DELETE CASCADE,
     diente       smallint NOT NULL CHECK (                       -- notación FDI

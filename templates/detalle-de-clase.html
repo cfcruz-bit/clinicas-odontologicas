@@ -4,23 +4,65 @@
   <p class="sin-imprimir"><a href="{{ url_for('clases') }}">&larr; {{ "Mis grupos" if es_rol == "profesor" else "Grupos" }}</a></p>
   <div class="sin-imprimir">
     <h2>{{ k.nombre }} <span class="tenue">({{ k.periodo }})</span></h2>
-    <p>Profesor: {{ k.profesor }} · {{ k.estudiantes }} {{ "estudiante" if k.estudiantes == 1 else "estudiantes" }}</p>
+    <p>Profesor titular: {{ k.profesor }} · {{ k.estudiantes }} {{ "estudiante" if k.estudiantes == 1 else "estudiantes" }}
+       · {{ subgrupos|length }} {{ "subgrupo" if subgrupos|length == 1 else "subgrupos" }}</p>
 
-    <h2>Estudiantes</h2>
+    <h2>Subgrupos</h2>
+    <p class="tenue">En las clínicas el grupo se divide en subgrupos de 7 u 8 estudiantes, cada uno a cargo de un profesor.
+       El profesor del subgrupo y el titular del grupo aprueban los pacientes, las citas y los tratamientos de sus estudiantes.</p>
     <div class="tabla">
       <table>
-        <thead><tr><th>CIF</th><th>Nombre</th><th>Correo</th><th>Año</th><th>Estado</th></tr></thead>
+        <thead><tr><th>Subgrupo</th><th>Profesor</th><th class="num">Estudiantes</th>{% if es_rol == "facultad" %}<th></th>{% endif %}</tr></thead>
         <tbody>
-          {% for e in estudiantes %}
-          <tr><td>{% if es_rol == "facultad" %}<a href="{{ url_for('cuenta', cif=e.cif) }}">{{ e.cif }}</a>{% else %}{{ e.cif }}{% endif %}</td>
-            <td>{{ e.nombre }}</td><td>{{ e.correo }}</td><td>{{ e.anio }}.º</td>
-            <td class="{{ 'verde' if e.activa else 'tenue' }}">{{ "Activa" if e.activa else "Desactivada" }}</td></tr>
+          {% for s in subgrupos %}
+          <tr><td>{{ s.nombre }}</td><td>{{ s.profesor }}{{ " (usted)" if s.profesor_id == yo }}</td>
+            <td class="num{{ ' amarillo' if s.estudiantes > 8 }}">{{ s.estudiantes }}</td>
+            {% if es_rol == "facultad" %}<td class="acciones">
+              <form method="post"><input type="hidden" name="accion" value="quitar_subgrupo"><input type="hidden" name="id" value="{{ s.id }}">
+                <button class="btn chico" title="Sus estudiantes quedan en el grupo, sin subgrupo">Quitar</button></form></td>{% endif %}</tr>
           {% else %}
-          <tr><td class="vacio" colspan="5"><b>Todavía no entra nadie</b>Aparecen aquí cuando escanean un código de este grupo.</td></tr>
+          <tr><td class="vacio" colspan="4"><b>Todavía no hay subgrupos</b>{{ "Cree el primero con el formulario de abajo." if es_rol == "facultad" else "Los arma la Facultad." }}</td></tr>
           {% endfor %}
         </tbody>
       </table>
     </div>
+    {% if es_rol == "facultad" %}
+    <form method="post">
+      <fieldset>
+        <legend>Crear un subgrupo</legend>
+        <input type="hidden" name="accion" value="subgrupo">
+        <div class="campo"><span>Nombre: *</span><input name="nombre" required maxlength="{{ nombre_maximo }}" placeholder="Ej.: Subgrupo A"></div>
+        <div class="campo"><span>Profesor: *</span><select name="profesor" required>
+          <option value="">Elija el profesor</option>
+          {% for f in profesores %}<option value="{{ f.id }}">{{ f.nombre }}</option>{% endfor %}
+        </select></div>
+        <div class="acciones"><button class="btn">Crear el subgrupo</button></div>
+      </fieldset>
+    </form>
+    {% endif %}
+
+    <h2>Estudiantes</h2>
+    {% set repartir = es_rol == "facultad" and subgrupos %}
+    {% if repartir %}<form method="post"><input type="hidden" name="accion" value="repartir">{% endif %}
+    <div class="tabla">
+      <table>
+        <thead><tr><th>CIF</th><th>Nombre</th><th>Correo</th><th>Año</th><th>Estado</th><th>Subgrupo</th></tr></thead>
+        <tbody>
+          {% for e in estudiantes %}
+          <tr><td>{% if es_rol == "facultad" %}<a href="{{ url_for('cuenta', cif=e.cif) }}">{{ e.cif }}</a>{% else %}{{ e.cif }}{% endif %}</td>
+            <td>{{ e.nombre }}</td><td>{{ e.correo }}</td><td>{{ e.anio }}.º</td>
+            <td class="{{ 'verde' if e.activa else 'tenue' }}">{{ "Activa" if e.activa else "Desactivada" }}</td>
+            <td>{% if repartir %}<select name="sub_{{ e.id }}" aria-label="Subgrupo de {{ e.nombre }}">
+                <option value="">Sin subgrupo</option>
+                {% for s in subgrupos %}<option value="{{ s.id }}"{{ ' selected' if e.subgrupo_id == s.id }}>{{ s.nombre }} ({{ s.profesor }})</option>{% endfor %}
+              </select>{% else %}{% for s in subgrupos if s.id == e.subgrupo_id %}{{ s.nombre }}{% else %}<span class="tenue">—</span>{% endfor %}{% endif %}</td></tr>
+          {% else %}
+          <tr><td class="vacio" colspan="6"><b>Todavía no entra nadie</b>Aparecen aquí cuando escanean un código de este grupo.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if repartir %}{% if estudiantes %}<div class="acciones"><button class="btn">Guardar los subgrupos</button></div>{% endif %}</form>{% endif %}
 
     {% if es_suya %}
     <form method="post">

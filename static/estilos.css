@@ -163,7 +163,7 @@ a.diente:hover .contorno { stroke: var(--azul); }
 }
 
 /* periodontograma: 3 columnas por diente, alineadas con el grafico de abajo */
-.indices { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.indices { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 12px; }
 .indices div { background: #fff; border: 1px solid var(--borde); border-left: 4px solid var(--verde); padding: 6px 10px;
                min-width: 130px; color: var(--tenue); font-size: 12px; }
 .indices div.malo { border-left-color: #d32f2f; }
@@ -182,6 +182,9 @@ a.diente:hover .contorno { stroke: var(--azul); }
 .perio input[type=checkbox] { margin: 0; width: 14px; height: 14px; }
 .perio input.sangrado { accent-color: #d32f2f; }
 .perio input.placa { accent-color: #1e63c4; }
+.perio .punto { font-size: 13px; line-height: 1; }
+.perio .punto.sangrado { color: #d32f2f; }
+.perio .punto.placa { color: #1e63c4; }
 .perio td.sin-diente { color: var(--tenue); font-size: 11px; }
 .perio tr.grafico td { padding: 0; }
 .perio tr.grafico svg { display: block; width: 100%; height: 112px; }

@@ -80,8 +80,8 @@ caso("Sin sesion la pagina de pacientes manda a la entrada",
      m.app.test_client().get("/pacientes").headers["Location"].endswith("/"))
 caso("La política de privacidad se ve sin entrar (la pide Meta para WhatsApp)",
      "Política de privacidad" in texto(m.app.test_client().get("/privacidad")))
-caso("La base tiene sus 25 tablas (modelo v15, extensión, caras y periodontograma) y sus 3 vistas",
-     uno("SELECT count(*) AS n FROM pg_tables WHERE schemaname = current_schema()")["n"] == 25
+caso("La base tiene sus 26 tablas (modelo v15, extensión, caras, periodontograma y subgrupos) y sus 3 vistas",
+     uno("SELECT count(*) AS n FROM pg_tables WHERE schemaname = current_schema()")["n"] == 26
      and uno("SELECT count(*) AS n FROM pg_views WHERE schemaname = current_schema()")["n"] == 3)
 caso("La clave se guarda cifrada, no en texto plano", uno("SELECT clave_hash FROM cuentas LIMIT 1")["clave_hash"] != "uam2026")
 caso("Con una clave equivocada no se entra",
@@ -488,7 +488,7 @@ grace.post(odonto, data={"accion": "diente", "diente": "11", "estado": "caries"}
 profe.post(odonto, data={"accion": "diente", "diente": "11", "estado": "caries"})
 caso("Ni otro estudiante ni el profesor anotan en el odontograma", cuantos("dientes") == 1)
 gabriel.post(odonto, data={"accion": "pedir"})
-caso("Sin una foto del paciente no se pide la revision", paciente()["odonto_revision"] == "")
+caso("El odontograma es digital: se pide la revisión sin subir foto", paciente()["odonto_revision"] == "pedida")
 gabriel.post(odonto, data={"accion": "foto", "foto": (io.BytesIO(b"no es una imagen"), "boca.jpg")})
 caso("Un archivo que no es una imagen no se guarda como foto", cuantos("fotos") == 0)
 grande = io.BytesIO()
@@ -548,6 +548,8 @@ gabriel.post(odonto, data={"accion": "diente", "diente": "48", "estado": "ausent
 pagina = texto(gabriel.get(perio))
 caso("El periodontograma tiene los 6 sitios de cada diente; el ausente no se sondea",
      'name="s16_5"' in pagina and 'name="s48_0"' not in pagina and "Ausente" in pagina)
+gabriel.post(perio, data={"accion": "pedir"})
+caso("Sin sondaje no se pide la revisión del periodontograma", paciente()["perio_revision"] == "")
 datos_perio = {"s16_0": "6", "s16_1": "3", "m16_0": "-2", "b16_0": "1", "p16_1": "1", "mov16": "1", "fur16": "2",
                "s11_3": "2", "s48_0": "9"}
 gabriel.post(perio, data=datos_perio)
@@ -567,9 +569,31 @@ profe.post(perio, data={"s21_0": "5"})
 caso("El profesor ve el periodontograma pero no lo llena; otro estudiante no lo abre",
      cuantos("periodonto") == 2 and "Guardar el periodontograma" not in texto(profe.get(perio))
      and "4.3 mm" in texto(profe.get(perio)) and grace.get(perio).status_code == 302)
-base.execute("UPDATE pacientes SET odonto_revision = 'aprobada' WHERE id = %s", (pid,))
+base.execute("UPDATE fotos SET tipo = 'radiografia' WHERE paciente_id = %s", (pid,))
+gabriel.post(perio, data={"accion": "pedir"})
+caso("Sin una foto del paciente no se pide la revisión del periodontograma (una radiografía no cuenta)",
+     paciente()["perio_revision"] == "")
+cara = io.BytesIO()
+Image.new("RGB", (300, 200), "white").save(cara, "PNG")
+cara.seek(0)
+volvio = gabriel.post(odonto, data={"accion": "foto", "tipo": "extraoral", "volver": "periodontograma", "foto": (cara, "cara.png")})
+caso("La foto también se sube desde el periodontograma y se vuelve a él",
+     volvio.headers["Location"].endswith(perio)
+     and uno("SELECT count(*) AS n FROM fotos WHERE paciente_id = %s AND tipo = 'extraoral'", pid)["n"] == 1)
+gabriel.post(perio, data={"accion": "pedir"})
+caso("Con foto y sondaje el estudiante pide la revisión y el profesor la ve en su Inicio",
+     paciente()["perio_revision"] == "pedida" and "Periodontogramas que esperan su revisión" in texto(profe.get("/menu")))
+gabriel.post(perio, data={"accion": "aprobar"})
+profe.post(perio, data={"accion": "devolver", "nota": ""})
+caso("El estudiante no aprueba su periodontograma y para devolverlo hay que decir qué corregir",
+     paciente()["perio_revision"] == "pedida")
+odonto_antes = paciente()["odonto_revision"]
+profe.post(perio, data={"accion": "aprobar"})
+caso("El profesor aprueba el periodontograma, aparte del odontograma",
+     paciente()["perio_revision"] == "aprobada" and paciente()["perio_revisor_id"] == PROFE
+     and paciente()["odonto_revision"] == odonto_antes)
 gabriel.post(perio, data=datos_perio)
-caso("Si se cambia el periodontograma ya aprobado, hay que volver a pedir la revisión", paciente()["odonto_revision"] == "")
+caso("Si se cambia el periodontograma ya aprobado, hay que volver a pedir su revisión", paciente()["perio_revision"] == "")
 
 # Tarifario, tratamientos, órdenes de cobro y pagos
 caso("Solo la Facultad lleva el tarifario",
@@ -1027,9 +1051,11 @@ odonto_rosa = f"/pacientes/{rosa['id']}/odontograma"
 gabriel.post(odonto_rosa, data={"accion": "foto", "tipo": "radiografia", "foto": recibo_jpg()})
 caso("Se suben radiografías junto a las fotos",
      uno("SELECT tipo FROM fotos WHERE paciente_id = %s", rosa["id"])["tipo"] == "radiografia")
-gabriel.post(odonto_rosa, data={"accion": "pedir"})
-caso("Con solo una radiografía no se pide la revisión: falta una foto del paciente",
-     uno("SELECT odonto_revision FROM pacientes WHERE id = %s", rosa["id"])["odonto_revision"] == "")
+perio_rosa = f"/pacientes/{rosa['id']}/periodontograma"
+gabriel.post(perio_rosa, data={"s16_0": "3"})
+gabriel.post(perio_rosa, data={"accion": "pedir"})
+caso("Con solo una radiografía no se pide la revisión del periodontograma: falta una foto del paciente",
+     uno("SELECT perio_revision FROM pacientes WHERE id = %s", rosa["id"])["perio_revision"] == "")
 pesada = io.BytesIO(b"\xff\xd8" + os.urandom(m.IMAGEN_MAXIMA))
 gabriel.post(odonto_rosa, data={"accion": "foto", "foto": (pesada, "pesada.jpg")})
 gif = io.BytesIO()
@@ -1341,6 +1367,41 @@ base.execute("UPDATE citas SET estado = 'cancelada' WHERE paciente_id = %s AND e
 caso("Sin citas próximas se lo dice y le ofrece pedir contacto", "No tiene citas próximas" in escribir("1"))
 for v in ("WHATSAPP_TOKEN", "WHATSAPP_NUMERO_ID", "WHATSAPP_PLANTILLA", "WHATSAPP_VERIFICAR", "WHATSAPP_SECRETO"):
     os.environ.pop(v, None)
+
+# ---- Subgrupos: la Facultad divide el grupo en subgrupos de 7 u 8, cada uno con su profesor
+grupo = f"/grupos/{KLASE}"
+profe.post(grupo, data={"accion": "subgrupo", "nombre": "A", "profesor": GUSTAVO})
+admin.post(grupo, data={"accion": "subgrupo", "nombre": "", "profesor": GUSTAVO})
+admin.post(grupo, data={"accion": "subgrupo", "nombre": "A", "profesor": GRACE})
+caso("Solo la Facultad crea subgrupos, con nombre y un profesor", cuantos("subgrupos") == 0)
+admin.post(grupo, data={"accion": "subgrupo", "nombre": "A", "profesor": GUSTAVO})
+admin.post(grupo, data={"accion": "subgrupo", "nombre": "a", "profesor": PROFE})
+SUB = uno("SELECT id FROM subgrupos")["id"]
+caso("La Facultad crea el subgrupo con su profesor y no repite el nombre en el mismo grupo",
+     cuantos("subgrupos") == 1 and uno("SELECT profesor_id FROM subgrupos")["profesor_id"] == GUSTAVO)
+supervisa = lambda profesor, estudiante: uno("SELECT es_profesor_de(%s, %s) AS si", profesor, estudiante)["si"]  # noqa: E731
+antes = supervisa(GUSTAVO, GABRIEL)
+gustavo.post(grupo, data={"accion": "repartir", f"sub_{GABRIEL}": SUB})
+caso("Solo la Facultad reparte a los estudiantes en los subgrupos",
+     uno("SELECT subgrupo_id FROM inscripciones WHERE estudiante_id = %s AND clase_id = %s", GABRIEL, KLASE)["subgrupo_id"] is None)
+admin.post(grupo, data={"accion": "repartir", f"sub_{GABRIEL}": SUB})
+caso("La Facultad pone al estudiante en el subgrupo; los que no vienen en el formulario no cambian",
+     uno("SELECT subgrupo_id FROM inscripciones WHERE estudiante_id = %s AND clase_id = %s", GABRIEL, KLASE)["subgrupo_id"] == SUB
+     and uno("SELECT count(*) AS n FROM inscripciones WHERE subgrupo_id IS NOT NULL")["n"] == 1)
+caso("El profesor del subgrupo pasa a supervisar al estudiante, y el titular del grupo también",
+     not antes and supervisa(GUSTAVO, GABRIEL) and supervisa(PROFE, GABRIEL) and not supervisa(GUSTAVO, GRACE))
+caso("El profesor del subgrupo ve el grupo y su subgrupo; el estudiante ve su subgrupo en Inicio",
+     "Operatoria II" in texto(gustavo.get("/grupos")) and "Subgrupo" in texto(gustavo.get(grupo))
+     and "subgrupo" in texto(gabriel.get("/menu")))
+try:
+    base.execute("UPDATE inscripciones SET subgrupo_id = %s WHERE clase_id = %s", (SUB, OTRA))
+    cruzado = True
+except psycopg.errors.ForeignKeyViolation:
+    cruzado = False
+caso("La base no deja poner a un estudiante en un subgrupo de otro grupo", not cruzado)
+admin.post(grupo, data={"accion": "quitar_subgrupo", "id": SUB})
+caso("Al quitar el subgrupo, sus estudiantes siguen en el grupo, sin subgrupo",
+     cuantos("subgrupos") == 0 and clases_de(GABRIEL) == {KLASE} and not supervisa(GUSTAVO, GABRIEL))
 
 # ---- Respaldo diario y restauración (RNF07)
 consola = m.app.test_cli_runner()

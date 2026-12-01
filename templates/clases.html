@@ -2,18 +2,19 @@
 {% block titulo %}Grupos - Clínicas Odontológicas{% endblock %}
 {% block contenido %}
   <h2>{{ "Mis grupos" if es_rol == "profesor" else "Grupos" }}</h2>
-  <p class="tenue">Cada estudiante entra a un grupo con un código QR que le da su profesor, y puede estar en varios. El
-     profesor de cada grupo aprueba sus pacientes, sus citas y sus tratamientos.</p>
+  <p class="tenue">Cada estudiante entra a un grupo con un código QR que le da su profesor, y puede estar en varios. La
+     Facultad divide cada grupo en subgrupos de 7 u 8 estudiantes, cada uno con su profesor. El profesor titular del
+     grupo y el de su subgrupo aprueban sus pacientes, sus citas y sus tratamientos.</p>
   <div class="tabla">
     <table>
-      <thead><tr><th>Grupo</th><th>Periodo</th>{% if es_rol == "facultad" %}<th>Profesor</th>{% endif %}<th class="num">Estudiantes</th><th></th></tr></thead>
+      <thead><tr><th>Grupo</th><th>Periodo</th>{% if es_rol == "facultad" %}<th>Profesor</th>{% endif %}<th class="num">Estudiantes</th><th class="num">Subgrupos</th><th></th></tr></thead>
       <tbody>
         {% for k in clases %}
         <tr><td>{{ k.nombre }}</td><td>{{ k.periodo }}</td>{% if es_rol == "facultad" %}<td>{{ k.profesor }}</td>{% endif %}
-          <td class="num">{{ k.estudiantes }}</td>
-          <td class="acciones"><a class="btn chico" href="{{ url_for('clase', kid=k.id) }}">{{ "Estudiantes y códigos QR" if es_rol == "profesor" else "Ver" }}</a></td></tr>
+          <td class="num">{{ k.estudiantes }}</td><td class="num">{{ k.subgrupos }}</td>
+          <td class="acciones"><a class="btn chico" href="{{ url_for('clase', kid=k.id) }}">{{ "Estudiantes y códigos QR" if es_rol == "profesor" and k.profesor_id == yo else "Ver" }}</a></td></tr>
         {% else %}
-        <tr><td class="vacio" colspan="5"><b>Todavía no hay grupos</b>{{ "Cree el primero con el formulario de abajo." if es_rol == "facultad" else "Los crea la Facultad y se los asigna." }}</td></tr>
+        <tr><td class="vacio" colspan="6"><b>Todavía no hay grupos</b>{{ "Cree el primero con el formulario de abajo." if es_rol == "facultad" else "Los crea la Facultad y se los asigna." }}</td></tr>
         {% endfor %}
       </tbody>
     </table>
