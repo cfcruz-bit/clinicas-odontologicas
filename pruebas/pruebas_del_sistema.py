@@ -1191,6 +1191,24 @@ caso("La bitácora se filtra por acción (RF18)", "Rechazó la solicitud" in por
 por_usuario = texto(admin.get("/bitacora", query_string={"usuario": "00000005"}))
 caso("y por usuario", "Pidió 5 rollos de Algodón" in por_usuario and "Rechazó la solicitud" not in por_usuario)
 caso("y por fechas", "Ningún movimiento con esos filtros" in texto(admin.get("/bitacora", query_string={"hasta": "2020-01-01"})))
+sin_tilde = texto(admin.get("/bitacora", query_string={"accion": "RECHAZO"}))
+caso("La búsqueda no distingue tildes ni mayúsculas", "Rechazó la solicitud" in sin_tilde and "Entró al sistema" not in sin_tilde)
+caso("Cada palabra puede ir en cualquier orden, y todas tienen que estar",
+     "Rechazó la solicitud" in texto(admin.get("/bitacora", query_string={"accion": "solicitud rechazó"}))
+     and "Ningún movimiento con esos filtros" in texto(admin.get("/bitacora", query_string={"accion": "solicitud zzz"})))
+caso("Un paciente con tilde se encuentra escrito sin tilde", "Luis Pérez" in texto(admin.get("/bitacora", query_string={"accion": "perez"})))
+por_detalle = texto(admin.get("/bitacora", query_string={"accion": "inscribio grupo"}))
+caso("También busca en el detalle y lo muestra", "usó código de invitación" in por_detalle and "se inscribió en el grupo" in por_detalle)
+caso("El usuario también se busca sin mayúsculas",
+     "Pidió 5 rollos de Algodón" in texto(admin.get("/bitacora", query_string={"usuario": "GABRIEL ESPINOZA"})))
+hoja = admin.get("/bitacora.csv", query_string={"accion": "solicitud"})
+caso("La bitácora filtrada se descarga en CSV para Excel, con tildes y su encabezado",
+     hoja.mimetype == "text/csv" and hoja.data.startswith("﻿Fecha y hora,Usuario".encode())
+     and "Rechazó la solicitud" in hoja.data.decode("utf-8-sig") and "Entró al sistema" not in hoja.data.decode("utf-8-sig")
+     and "attachment" in hoja.headers["Content-Disposition"])
+caso("La descarga queda en la bitácora y el estudiante no descarga",
+     uno("SELECT 1 FROM bitacora WHERE accion = 'Descargó la bitácora (accion solicitud)'") is not None
+     and gabriel.get("/bitacora.csv").status_code == 302)
 
 m.crear_tablas()
 caso("Crear las tablas otra vez no borra ni duplica nada", cuantos("pacientes") == 4 and cuantos("cuentas") == 7

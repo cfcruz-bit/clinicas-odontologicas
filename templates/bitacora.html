@@ -9,11 +9,12 @@
     <label>Desde <input type="date" name="desde" value="{{ f.desde }}"></label>
     <label>Hasta <input type="date" name="hasta" value="{{ f.hasta }}"></label>
     <input name="usuario" value="{{ f.usuario }}" placeholder="Usuario o CIF" aria-label="Usuario o CIF">
-    <input name="accion" value="{{ f.accion }}" placeholder="Acción (ej.: Rechazó, cita, Eliminó)" aria-label="Acción">
+    <input name="accion" value="{{ f.accion }}" placeholder="Acción o detalle (ej.: rechazo, cita Luis)" aria-label="Acción o detalle">
     <button class="btn">Filtrar</button>
+    <a class="btn" href="{{ url_for('bitacora_csv', **f) }}" title="Lo filtrado, completo, para abrirlo en Excel">Descargar CSV</a>
     {% if filtrado %}<a class="btn" href="{{ url_for('bitacora') }}">Quitar filtros</a>{% endif %}
   </form>
-  <p class="tenue">{{ lineas|length }} {{ "movimiento" if lineas|length == 1 else "movimientos" }}{{ " con esos filtros" if filtrado }} (se muestran hasta 500).</p>
+  <p class="tenue">{{ lineas|length }} {{ "movimiento" if lineas|length == 1 else "movimientos" }}{{ " con esos filtros" if filtrado }} (se muestran hasta 500; el CSV trae todos). La búsqueda no distingue tildes ni mayúsculas y cada palabra puede ir en cualquier orden.</p>
   {% if lineas %}
   <div class="tabla">
     <table>
@@ -21,7 +22,7 @@
       <tbody>
         {% for l in lineas %}
         <tr><td class="fecha">{{ l.cuando }}</td><td>{{ l.nombre }}</td><td>{{ l.cif }}</td>
-            <td>{{ roles[l.rol] if l.rol else 'Sistema' }}</td><td>{{ l.accion }}</td><td>{{ l.lugar or '—' }}</td></tr>
+            <td>{{ roles[l.rol] if l.rol else 'Sistema' }}</td><td>{{ l.accion }}{% if l.detalle %}<br><small class="tenue">{{ l.detalle }}</small>{% endif %}</td><td>{{ l.lugar or '—' }}</td></tr>
         {% endfor %}
       </tbody>
     </table>

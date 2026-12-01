@@ -7,6 +7,7 @@ Ejecutar:  python prototipo.py   (crea las tablas si no existen)
 """
 import atexit
 import base64
+import csv
 import hashlib
 import hmac
 import io
@@ -16,6 +17,7 @@ import os
 import re
 import secrets
 import threading
+import unicodedata
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -2606,24 +2608,69 @@ def bitacora():
     """Quién hizo qué y a qué hora. La revisan el profesor y la Facultad."""
     if quien()[2] == "estudiante":
         return redirect(url_for("menu"))
-    # RF18: se filtra por fechas, por usuario (nombre o CIF) y por lo que se hizo. Se muestran hasta 500 lineas
+    f = filtros_de_bitacora()
+    return render_template("bitacora.html", **comun(), lineas=movimientos(f, 500), f=f, filtrado=any(f.values()),
+                           roles=ROLES)
+
+
+@app.route("/bitacora.csv")
+def bitacora_csv():
+    """Lo filtrado de la bitacora, completo (sin el tope de 500), para abrirlo en Excel. La descarga se anota."""
+    if quien()[2] == "estudiante":
+        return redirect(url_for("menu"))
+    f = filtros_de_bitacora()
+    salida = io.StringIO()
+    hoja = csv.writer(salida)
+    hoja.writerow(["Fecha y hora", "Usuario", "CIF", "Rol", "Acción", "Detalle", "Ubicación"])
+    for l in movimientos(f):
+        hoja.writerow([l["cuando"], l["nombre"], l["cif"], ROLES.get(l["rol"], "Sistema"), l["accion"],
+                       l["detalle"] or "", l["lugar"]])
+    usados = ", ".join(f"{c} {v}" for c, v in f.items() if v)
+    anotar("Descargó la bitácora" + (f" ({usados})" if usados else ""))
+    return Response(salida.getvalue().encode("utf-8-sig"), mimetype="text/csv", headers={
+        "Content-Disposition": f"attachment; filename=bitacora-{hoy()}.csv"})
+
+
+def filtros_de_bitacora():
+    """RF18: fechas (las que no son fechas se ignoran), usuario (nombre o CIF) y lo que se hizo."""
     f = {c: request.args.get(c, "").strip() for c in ("desde", "hasta", "usuario", "accion")}
     for c in ("desde", "hasta"):
         try:
             datetime.strptime(f[c], "%Y-%m-%d")
         except ValueError:
             f[c] = ""
-    como = lambda t: "%" + re.sub(r"([\\%_])", r"\\\1", t) + "%"  # noqa: E731
-    lineas = sql("SELECT to_char(b.creado_en AT TIME ZONE 'America/Managua', 'DD/MM/YYYY HH24:MI') AS cuando,"
-                 " b.cif_registrado AS cif, coalesce(c.nombre, 'Sistema') AS nombre, c.rol, b.accion, b.lugar"
-                 " FROM bitacora b LEFT JOIN cuentas c ON c.id = b.cuenta_id"
-                 " WHERE (%s = '' OR (b.creado_en AT TIME ZONE 'America/Managua')::date >= nullif(%s, '')::date)"
-                 " AND (%s = '' OR (b.creado_en AT TIME ZONE 'America/Managua')::date <= nullif(%s, '')::date)"
-                 " AND (%s = '' OR coalesce(c.nombre, 'Sistema') ILIKE %s OR b.cif_registrado ILIKE %s)"
-                 " AND (%s = '' OR b.accion ILIKE %s) ORDER BY b.id DESC LIMIT 500", f["desde"], f["desde"],
-                 f["hasta"], f["hasta"], f["usuario"], como(f["usuario"]), como(f["usuario"]), f["accion"],
-                 como(f["accion"])).fetchall()
-    return render_template("bitacora.html", **comun(), lineas=lineas, f=f, filtrado=any(f.values()), roles=ROLES)
+    return f
+
+def sin_tildes(texto):
+    """En minusculas y sin tildes, igual que SIN_TILDES en la base: asi «rechazo» encuentra «Rechazó»."""
+    return "".join(c for c in unicodedata.normalize("NFD", texto.lower()) if not unicodedata.combining(c))
+
+SIN_TILDES = "translate(lower({}), 'áàäâéèëêíìïîóòöôúùüûñ', 'aaaaeeeeiiiioooouuuun')"
+
+def movimientos(f, limite=None):
+    """Los movimientos de la bitacora con esos filtros, del mas nuevo al mas viejo. Usuario y accion se buscan
+    sin importar tildes ni mayusculas; cada palabra de la accion tiene que aparecer, en cualquier orden, en la
+    accion o en su detalle."""
+    como = lambda t: "%" + re.sub(r"([\\%_])", r"\\\1", sin_tildes(t)) + "%"  # noqa: E731
+    dia = "(b.creado_en AT TIME ZONE 'America/Managua')::date"
+    condiciones, args = ["true"], []
+    if f["desde"]:
+        condiciones.append(f"{dia} >= %s::date")
+        args.append(f["desde"])
+    if f["hasta"]:
+        condiciones.append(f"{dia} <= %s::date")
+        args.append(f["hasta"])
+    if f["usuario"]:
+        nombre, cif = SIN_TILDES.format("coalesce(c.nombre, 'Sistema')"), SIN_TILDES.format("b.cif_registrado")
+        condiciones.append(f"({nombre} LIKE %s OR {cif} LIKE %s)")
+        args += [como(f["usuario"])] * 2
+    for palabra in f["accion"].split():
+        condiciones.append(SIN_TILDES.format("b.accion || ' ' || coalesce(b.detalle, '')") + " LIKE %s")
+        args.append(como(palabra))
+    return sql("SELECT to_char(b.creado_en AT TIME ZONE 'America/Managua', 'DD/MM/YYYY HH24:MI') AS cuando,"
+               " b.cif_registrado AS cif, coalesce(c.nombre, 'Sistema') AS nombre, c.rol, b.accion, b.detalle, b.lugar"
+               " FROM bitacora b LEFT JOIN cuentas c ON c.id = b.cuenta_id WHERE " + " AND ".join(condiciones)
+               + " ORDER BY b.id DESC" + (f" LIMIT {int(limite)}" if limite else ""), *args).fetchall()
 
 
 def firma_png(p):
