@@ -90,14 +90,19 @@ QUE_HACE = {"estudiante": ["Entrar al grupo de su profesor con el código QR que
                          "Cambiar un paciente de estudiante con el resumen del trabajo del anterior",
                          "Ver todo lo que pasa en el sistema y revisar la bitácora"]}
 
-# Odontograma: numeracion FDI de los 32 dientes permanentes, como se ven de frente al paciente
+# Odontograma: numeracion FDI, como se ven de frente al paciente: 32 permanentes y 20 temporales (de leche)
 ARRIBA = [*range(18, 10, -1), *range(21, 29)]
 ABAJO = [*range(48, 40, -1), *range(31, 39)]
-DIENTES = set(ARRIBA + ABAJO)
-# Estado de cada diente (dientes.estado): valor guardado -> (como se muestra, color)
-ESTADOS = {"sano": ("Sano", "#ffffff"), "caries": ("Caries", "#e57373"), "obturado": ("Obturado", "#64b5f6"),
-           "endodoncia": ("Endodoncia", "#ba68c8"), "corona": ("Corona", "#ffd54f"),
-           "extraccion": ("Extracción indicada", "#ffb74d"), "ausente": ("Ausente", "#ffffff")}
+TEMPORALES_ARRIBA = [*range(55, 50, -1), *range(61, 66)]
+TEMPORALES_ABAJO = [*range(85, 80, -1), *range(71, 76)]
+PERMANENTES = set(ARRIBA + ABAJO)
+DIENTES = PERMANENTES | set(TEMPORALES_ARRIBA + TEMPORALES_ABAJO)
+# Estado del diente entero (dientes.estado) -> como se muestra. Lo de cada cara va aparte (HALLAZGOS_CARA)
+ESTADOS = {"sano": "Sano", "endodoncia": "Endodoncia", "corona": "Corona", "implante": "Implante",
+           "fractura": "Fractura", "extraccion": "Extracción indicada", "ausente": "Ausente",
+           "caries": "Caries extensa (toda la corona)", "obturado": "Obturado (toda la corona)"}
+# Lo hallado en una cara del diente (caras.hallazgo): rojo lo que hay que tratar, azul lo ya tratado
+HALLAZGOS_CARA = {"caries": "Caries", "obturado": "Obturación", "sellante": "Sellante"}
 SUPERFICIES = {"oclusal": "Oclusal", "mesial": "Mesial", "distal": "Distal", "vestibular": "Vestibular",
                "lingual": "Lingual"}
 # Ciclo de vida de una cita (RF11): de cada estado activo, a cuales puede pasar. Las demas ya no cambian
@@ -136,6 +141,8 @@ REVISIONES = {"": "Sin pedir", "pedida": "Pedida, esperando al profesor", "aprob
 # El esquema de la base (modelo de datos v15 y sus extensiones) esta en base-de-datos/esquema.sql
 ESQUEMA = (Path(__file__).parent / "base-de-datos" / "esquema.sql").read_text(encoding="utf-8")
 MIGRAR_V15 = (Path(__file__).parent / "base-de-datos" / "migrar-v14-a-v15.sql").read_text(encoding="utf-8")
+# Odontograma por caras y periodontograma: se corre en cada despliegue (todo es "si no existe")
+ODONTOGRAMA_V2 = (Path(__file__).parent / "base-de-datos" / "odontograma-y-periodontograma.sql").read_text(encoding="utf-8")
 
 app = Flask(__name__)
 # Sin SECRET_KEY las sesiones se pierden al reiniciar, pero nunca quedan firmadas con una clave conocida
@@ -230,6 +237,8 @@ def crear_tablas():
             with bd().transaction():  # v14 -> v15 entero o nada; si falla, el despliegue se detiene
                 sql(MIGRAR_V15)
             print("Modelo de datos pasado de v14 a v15 (tabla inscripciones).")
+        with bd().transaction():
+            sql(ODONTOGRAMA_V2)
         for cif, (nombre, rol, anio) in CUENTAS_INICIALES.items():
             sql("INSERT INTO cuentas (cif, nombre, correo, anio, rol, clave_hash) VALUES (%s, %s, %s, %s, %s, %s)"
                 " ON CONFLICT (cif) DO NOTHING", cif, nombre, cif + CORREO_PENDIENTE, anio, rol, cifrar(CLAVE_INICIAL))
@@ -314,6 +323,7 @@ def restaurar(nombre):
         datos = (CARPETA_LOCAL / nombre).read_bytes()
     if not sql("SELECT to_regclass('clases') AS t").fetchone()["t"]:
         sql(ESQUEMA)  # las tablas de esta version del sistema, vacias
+    sql(ODONTOGRAMA_V2)  # y las del odontograma por caras y el periodontograma, si faltan
     with zipfile.ZipFile(io.BytesIO(datos)) as z, bd().transaction(), bd().cursor() as cur:
         # Los datos ya pasaron las reglas cuando se guardaron: las reglas automaticas no se repiten al cargarlos
         cur.execute("SET LOCAL clinicas.restaurando = 'si'")
@@ -447,6 +457,44 @@ CITAS = ("SELECT c.*, to_char(c.inicio AT TIME ZONE 'America/Managua', 'YYYY-MM-
 
 app.jinja_env.filters["dmy"] = dmy
 app.jinja_env.globals["GRUPOS"] = GRUPOS
+
+
+def tipo_de_diente(d):
+    """La forma con que se dibuja el diente: los temporales del 4 y el 5 son molares."""
+    u = d % 10
+    return "incisivo" if u <= 2 else "canino" if u == 3 else "molar" if u >= 6 or d > 50 else "premolar"
+
+def mesial_a_la_derecha(d):
+    """En el dibujo, de frente al paciente, la cara mesial mira a la linea media: a la derecha en su lado derecho."""
+    return d // 10 in (1, 4, 5, 8)
+
+def nombre_de_cara(d, cara):
+    """Oclusal se llama incisal en los dientes de adelante; lingual se llama palatina en los de arriba."""
+    if cara == "oclusal" and d % 10 <= 3:
+        return "Incisal"
+    if cara == "lingual" and d // 10 in (1, 2, 5, 6):
+        return "Palatina"
+    return SUPERFICIES[cara]
+
+def resumen_del_diente(d, estado, caras, nota=""):
+    """El diente en palabras, por ejemplo «Endodoncia · caries en oclusal y mesial · nota»."""
+    partes = [ESTADOS[estado]] if estado != "sano" or not caras else []
+    for hallazgo, nombre in HALLAZGOS_CARA.items():
+        en = [nombre_de_cara(d, c).lower() for c in SUPERFICIES if caras.get(c) == hallazgo]
+        if en:
+            partes.append(f"{nombre.lower()} en " + (", ".join(en[:-1]) + " y " + en[-1] if len(en) > 1 else en[0]))
+    texto = " · ".join(partes + ([nota] if nota else []))
+    return texto[:1].upper() + texto[1:]
+
+def caras_de(pid):
+    """{diente: {cara: hallazgo}} del odontograma del paciente."""
+    caras = {}
+    for c in sql("SELECT diente, cara, hallazgo FROM caras WHERE paciente_id = %s", pid):
+        caras.setdefault(c["diente"], {})[c["cara"]] = c["hallazgo"]
+    return caras
+
+app.jinja_env.globals.update(tipo_de_diente=tipo_de_diente, mesial_a_la_derecha=mesial_a_la_derecha,
+                             nombre_de_cara=nombre_de_cara, resumen_del_diente=resumen_del_diente)
 app.jinja_env.globals["MANAGUA"] = MANAGUA
 
 def whatsapp(nombre, telefono, cita):
@@ -1507,13 +1555,18 @@ def odontograma(pid):
             if accion == "diente":
                 d, estado = request.form.get("diente", type=int), request.form.get("estado")
                 nota = request.form.get("nota", "").strip()
-                if d not in DIENTES or estado not in ESTADOS:
-                    flash("Elija el diente y su estado.", "error")
+                caras = {c: request.form.get(f"cara_{c}", "") for c in SUPERFICIES}
+                if d not in DIENTES or estado not in ESTADOS or not set(caras.values()) <= {"", *HALLAZGOS_CARA}:
+                    flash("Elija el diente, su estado y lo que tiene cada cara.", "error")
                     return redirect(url_for("odontograma", pid=pid))
-                que = f"el diente {d}: {ESTADOS[estado][0]}" + (f" ({nota})" if nota else "")
-                guardar = ("INSERT INTO dientes (paciente_id, diente, estado, nota) VALUES (%s, %s, %s, %s)"
-                           " ON CONFLICT (paciente_id, diente) DO UPDATE SET estado = excluded.estado,"
-                           " nota = excluded.nota", pid, d, estado, nota)
+                caras = {c: h for c, h in caras.items() if h}
+                que = f"el diente {d}: {resumen_del_diente(d, estado, caras, nota)}"
+                guardar = [("INSERT INTO dientes (paciente_id, diente, estado, nota) VALUES (%s, %s, %s, %s)"
+                            " ON CONFLICT (paciente_id, diente) DO UPDATE SET estado = excluded.estado,"
+                            " nota = excluded.nota", pid, d, estado, nota),
+                           ("DELETE FROM caras WHERE paciente_id = %s AND diente = %s", pid, d),
+                           *(("INSERT INTO caras (paciente_id, diente, cara, hallazgo) VALUES (%s, %s, %s, %s)",
+                              pid, d, c, h) for c, h in caras.items())]
             else:
                 imagen = foto_jpeg(request.files.get("foto"))
                 if not imagen:
@@ -1522,10 +1575,11 @@ def odontograma(pid):
                 tipo = request.form.get("tipo", "intraoral")
                 tipo = tipo if tipo in TIPOS_FOTO else "intraoral"
                 que = f"una foto {TIPOS_FOTO[tipo].lower()}" if tipo != "radiografia" else "una radiografía"
-                guardar = ("INSERT INTO fotos (paciente_id, tipo, url, descripcion) VALUES (%s, %s, %s, %s)", pid, tipo,
-                           guardar_archivo("fotos", imagen), request.form.get("descripcion", "").strip() or None)
+                guardar = [("INSERT INTO fotos (paciente_id, tipo, url, descripcion) VALUES (%s, %s, %s, %s)", pid, tipo,
+                            guardar_archivo("fotos", imagen), request.form.get("descripcion", "").strip() or None)]
             with bd().transaction():
-                sql(*guardar)
+                for consulta in guardar:
+                    sql(*consulta)
                 # Si ya estaba aprobado y se cambia, el profesor lo tiene que volver a revisar
                 sql("UPDATE pacientes SET odonto_revision = '' WHERE id = %s AND odonto_revision = 'aprobada'", pid)
                 anotar(f"Anotó en el odontograma de {p['nombre']} {que}")
@@ -1549,11 +1603,17 @@ def odontograma(pid):
                 flash("Odontograma aprobado." if accion == "aprobar" else "Odontograma devuelto al estudiante.", "ok")
         return redirect(url_for("odontograma", pid=pid))
     elegido = request.args.get("diente", type=int)
+    dientes = {f["diente"]: f for f in sql("SELECT * FROM dientes WHERE paciente_id = %s", pid)}
+    caras = caras_de(pid)
     return render_template(
-        "odontograma.html", **comun(), p=p, nombre_de=nombre_de, arriba=ARRIBA, abajo=ABAJO, estados=ESTADOS,
-        revisiones=REVISIONES, tipos_foto=TIPOS_FOTO,
+        "odontograma.html", **comun(), p=p, nombre_de=nombre_de, arriba=ARRIBA, abajo=ABAJO,
+        temporales_arriba=TEMPORALES_ARRIBA, temporales_abajo=TEMPORALES_ABAJO, estados=ESTADOS,
+        hallazgos_cara=HALLAZGOS_CARA, superficies=SUPERFICIES, revisiones=REVISIONES, tipos_foto=TIPOS_FOTO,
         elegido=elegido if rol == "estudiante" and not p["finalizado_en"] and elegido in DIENTES else None,
-        dientes={f["diente"]: f for f in sql("SELECT * FROM dientes WHERE paciente_id = %s", pid)},
+        dientes=dientes, caras=caras, indices=periodontograma_de(pid)[1],
+        editable=rol == "estudiante" and not p["finalizado_en"],
+        hallazgos=[d for d in sorted(DIENTES) if d in caras or (d in dientes and dientes[d]["estado"] != "sano")],
+        hay_temporales=any(d > 50 for d in [*dientes, *caras]),
         fotos=sql("SELECT id, tipo, descripcion, to_char(creado_en AT TIME ZONE 'America/Managua', 'DD/MM/YYYY HH24:MI')"
                   " AS cuando FROM fotos WHERE paciente_id = %s ORDER BY id DESC", pid).fetchall())
 
@@ -1565,6 +1625,148 @@ def foto(pid, fid):
     if not f:
         return redirect(url_for("pacientes"))
     return ver_archivo(f["url"])
+
+
+# Periodontograma. Cada diente tiene 6 sitios: 0-2 vestibulares y 3-5 linguales, cada trio de distal a mesial
+SITIO = 26  # ancho en pixeles de cada sitio en la tabla y el grafico (3 por diente)
+MM = 4      # pixeles por milimetro en el grafico
+FURCA = {14, 24, *(d for d in PERMANENTES if d % 10 >= 6)}  # dientes con furca: molares y primeros premolares superiores
+
+def sitios_en_pantalla(d, lingual):
+    """Los 3 sitios de una cara del diente en el orden en que se ven, de izquierda a derecha."""
+    base = 3 if lingual else 0
+    return [base + i for i in ((0, 1, 2) if mesial_a_la_derecha(d) else (2, 1, 0))]
+
+def periodontograma_de(pid):
+    """{diente: fila} del periodontograma, y sus indices: % de sitios que sangran y con placa, sondaje y nivel de
+    insercion (NIC) promedio y cuantos sitios tienen bolsas de 4 y de 6 mm o mas. Sin sitios medidos, 0."""
+    filas = {f["diente"]: f for f in sql("SELECT * FROM periodonto WHERE paciente_id = %s", pid)}
+    medidos = [(f["sondaje"][i], f["margen"][i] or 0, f["sangrado"][i], f["placa"][i])
+               for f in filas.values() for i in range(6) if f["sondaje"][i] is not None]
+    n = len(medidos)
+    return filas, n and {"sitios": n, "sangrado": round(100 * sum(m[2] for m in medidos) / n),
+                         "placa": round(100 * sum(m[3] for m in medidos) / n),
+                         "sondaje": round(sum(m[0] for m in medidos) / n, 1),
+                         "nic": round(sum(m[0] - m[1] for m in medidos) / n, 1),
+                         "bolsas4": sum(m[0] >= 4 for m in medidos), "bolsas6": sum(m[0] >= 6 for m in medidos)}
+
+def leer_periodontograma(form, ausentes):
+    """Las filas que se escribieron en el formulario, por diente, y los dientes con algun valor fuera de rango."""
+    def numero(nombre, minimo, maximo):
+        texto = form.get(nombre, "").strip()
+        if not texto:
+            return None
+        if not re.fullmatch(r"-?\d{1,2}", texto) or not minimo <= int(texto) <= maximo:
+            raise ValueError(nombre)
+        return int(texto)
+    filas, malos = {}, []
+    for d in sorted(PERMANENTES - ausentes):
+        try:
+            filas[d] = {"sondaje": [numero(f"s{d}_{i}", 0, 15) for i in range(6)],
+                        "margen": [numero(f"m{d}_{i}", -15, 15) for i in range(6)],
+                        "sangrado": [f"b{d}_{i}" in form for i in range(6)],
+                        "placa": [f"p{d}_{i}" in form for i in range(6)],
+                        "movilidad": numero(f"mov{d}", 0, 3), "furca": numero(f"fur{d}", 0, 3) or None}
+        except ValueError:
+            malos.append(d)
+    return filas, malos
+
+def fila_vacia(f):
+    return (all(x is None for x in f["sondaje"] + f["margen"]) and not any(f["sangrado"] + f["placa"])
+            and f["movilidad"] is None and not f["furca"])
+
+def valores_de(filas):
+    """Lo guardado, con los nombres de los campos del formulario."""
+    v = {}
+    for d, f in filas.items():
+        for i in range(6):
+            for campo, lista in (("s", f["sondaje"]), ("m", f["margen"])):
+                if lista[i] is not None:
+                    v[f"{campo}{d}_{i}"] = str(lista[i])
+            for campo, lista in (("b", f["sangrado"]), ("p", f["placa"])):
+                if lista[i]:
+                    v[f"{campo}{d}_{i}"] = "1"
+        for campo in ("movilidad", "furca"):
+            if f[campo] is not None:
+                v[f"{campo[:3]}{d}"] = str(f[campo])
+    return v
+
+def grafico_perio(dientes, filas, lingual, superior, ausentes):
+    """Lo que se dibuja de una cara de una arcada: las siluetas de los dientes, la linea del margen de la encia
+    (azul), la del fondo de la bolsa (roja), el area entre las dos y un punto rojo en cada sitio que sangra.
+    En el maxilar la raiz queda hacia arriba y en la mandibula hacia abajo."""
+    cej = 62 if superior else 50  # altura de la union amelocementaria en el dibujo
+    hacia_la_raiz = -1 if superior else 1
+    def y(mm):  # mm medidos desde la union amelocementaria hacia la raiz
+        return max(2, min(110, cej + hacia_la_raiz * MM * mm))
+    g = {"cej": cej, "rejilla": [cej + hacia_la_raiz * MM * mm for mm in range(2, 13, 2)], "dientes": [],
+         "margen": [], "bolsa": [], "areas": [], "sangra": []}
+    tramo = []
+    def cerrar_tramo():
+        if tramo:
+            g["margen"].append(" ".join(f"{x},{ym}" for x, ym, _ in tramo))
+            g["bolsa"].append(" ".join(f"{x},{yb}" for x, _, yb in tramo))
+            g["areas"].append(" ".join([f"{x},{ym}" for x, ym, _ in tramo] + [f"{x},{yb}" for x, _, yb in tramo[::-1]]))
+            tramo.clear()
+    for j, d in enumerate(dientes):
+        x0 = j * 3 * SITIO
+        g["dientes"].append({"tipo": tipo_de_diente(d), "ausente": d in ausentes,
+                             "transform": f"translate({x0 + 9} 8) scale(1.5)" if superior
+                             else f"translate({x0 + 9} 104) scale(1.5 -1.5)"})
+        f = None if d in ausentes else filas.get(d)
+        for k, i in enumerate(sitios_en_pantalla(d, lingual)):
+            if not f or f["sondaje"][i] is None:
+                cerrar_tramo()
+                continue
+            mg = f["margen"][i] or 0
+            x = x0 + k * SITIO + SITIO // 2
+            tramo.append((x, y(-mg), y(f["sondaje"][i] - mg)))  # margen negativo = recesion, hacia la raiz
+            if f["sangrado"][i]:
+                g["sangra"].append((x, y(-mg)))
+    cerrar_tramo()
+    return g
+
+
+@app.route("/pacientes/<int:pid>/periodontograma", methods=["GET", "POST"])
+def periodontograma(pid):
+    """Periodontograma: 6 sitios por diente (sondaje, margen, sangrado y placa), movilidad y furca. Lo llena el
+    estudiante a cargo; el profesor lo revisa junto con el odontograma."""
+    p = paciente(pid)
+    if not p:
+        return redirect(url_for("pacientes"))
+    _, _, rol = quien()
+    editable = rol == "estudiante" and not p["finalizado_en"]
+    ausentes = {f["diente"] for f in sql("SELECT diente FROM dientes WHERE paciente_id = %s AND estado = 'ausente'", pid)}
+    escrito = None
+    if request.method == "POST" and editable:
+        nuevas, malos = leer_periodontograma(request.form, ausentes)
+        if malos:
+            flash("Revise " + ("el diente " if len(malos) == 1 else "los dientes ") + ", ".join(map(str, malos))
+                  + ": sondaje de 0 a 15 mm, margen de -15 a 15 mm, movilidad de 0 a 3 y furca de 0 a 3.", "error")
+            escrito = request.form  # se vuelve a mostrar lo escrito, para no perderlo
+        else:
+            with bd().transaction():
+                sql("DELETE FROM periodonto WHERE paciente_id = %s", pid)
+                for d, f in nuevas.items():
+                    if not fila_vacia(f):
+                        sql("INSERT INTO periodonto (paciente_id, diente, movilidad, furca, sondaje, margen, sangrado,"
+                            " placa) VALUES (%s, %s, %s, %s, %s::smallint[], %s::smallint[], %s::boolean[], %s::boolean[])",
+                            pid, d, f["movilidad"], f["furca"], f["sondaje"], f["margen"], f["sangrado"], f["placa"])
+                # Si el examen ya estaba aprobado y se cambia, el profesor lo tiene que volver a revisar
+                sql("UPDATE pacientes SET odonto_revision = '' WHERE id = %s AND odonto_revision = 'aprobada'", pid)
+                anotar(f"Actualizó el periodontograma de {p['nombre']}")
+            flash("Periodontograma guardado.", "ok")
+            return redirect(url_for("periodontograma", pid=pid))
+    filas, indices = periodontograma_de(pid)
+    arcadas = [{"nombre": nombre, "interna": "Palatino" if superior else "Lingual",
+                "dientes": [{"d": d, "ausente": d in ausentes, "furca": d in FURCA,
+                             "v": sitios_en_pantalla(d, False), "l": sitios_en_pantalla(d, True)} for d in lista],
+                "vestibular": grafico_perio(lista, filas, False, superior, ausentes),
+                "lingual": grafico_perio(lista, filas, True, superior, ausentes)}
+               for nombre, lista, superior in (("Maxilar superior", ARRIBA, True), ("Mandíbula", ABAJO, False))]
+    return render_template("periodontograma.html", **comun(), p=p, nombre_de=nombre_de, revisiones=REVISIONES,
+                           editable=editable, arcadas=arcadas, indices=indices, ancho=48 * SITIO,
+                           v=escrito if escrito is not None else valores_de(filas))
 
 
 def plan_de(pid):
@@ -1699,7 +1901,7 @@ def tratamientos(pid):
         por_pagar=[o for o in ordenes if o["estado"] in ("pendiente", "abonada")],
         sin_orden=sql("SELECT count(*) AS n FROM tratamientos WHERE paciente_id = %s AND orden_id IS NULL",
                       pid).fetchone()["n"],
-        recibos=recibos_de(paciente_id=pid), dientes=ARRIBA + ABAJO,
+        recibos=recibos_de(paciente_id=pid), dientes=ARRIBA + ABAJO + TEMPORALES_ARRIBA + TEMPORALES_ABAJO,
         citas_hechas=sql(CITAS + " WHERE c.paciente_id = %s AND c.estado IN ('confirmada', 'atendida')"
                          " AND c.inicio <= now() ORDER BY c.inicio DESC", pid).fetchall(),
         tarifario=sql("SELECT * FROM tarifario WHERE activo ORDER BY nombre").fetchall())
@@ -2429,11 +2631,30 @@ def expediente_pdf(pid):
     linea(f"Revisión del profesor: {REVISIONES[p['odonto_revision']]}"
           + (f" ({nombre_de(p['odonto_revisor_id'])})" if p["odonto_revision"] in ("aprobada", "devuelta") else ""),
           "Helvetica", 10)
-    hallazgos = sql("SELECT * FROM dientes WHERE paciente_id = %s AND estado <> 'sano' ORDER BY diente", pid).fetchall()
+    dientes = {f["diente"]: f for f in sql("SELECT * FROM dientes WHERE paciente_id = %s", pid)}
+    caras = caras_de(pid)
+    hallazgos = [d for d in sorted(DIENTES) if d in caras or (d in dientes and dientes[d]["estado"] != "sano")]
     for d in hallazgos:
-        linea(f"- Diente {d['diente']}: {ESTADOS[d['estado']][0]}" + (f" · {d['nota']}" if d["nota"] else ""), "Helvetica", 10)
+        f = dientes.get(d) or {"estado": "sano", "nota": ""}
+        linea(f"- Diente {d}: {resumen_del_diente(d, f['estado'], caras.get(d, {}), f['nota'])}", "Helvetica", 10)
     if not hallazgos:
         linea("Sin hallazgos anotados: todos los dientes sanos.", "Helvetica", 10)
+
+    y -= 10
+    linea("Periodontograma", "Helvetica-Bold", 12)
+    perio, indices = periodontograma_de(pid)
+    if indices:
+        linea(f"{indices['sitios']} sitios sondeados · sangrado al sondaje {indices['sangrado']} % · placa"
+              f" {indices['placa']} % · sondaje promedio {indices['sondaje']} mm · NIC promedio {indices['nic']} mm",
+              "Helvetica", 10)
+        bolsas = [f"{d} ({max(s for s in f['sondaje'] if s is not None)} mm)" for d, f in sorted(perio.items())
+                  if any(s is not None and s >= 4 for s in f["sondaje"])]
+        linea(f"Sitios con bolsa de 4 mm o más: {indices['bolsas4']}; de 6 mm o más: {indices['bolsas6']}.",
+              "Helvetica", 10)
+        for i in range(0, len(bolsas), 10):  # la hoja no corta las lineas largas: 10 dientes por linea
+            linea(("Dientes con bolsa: " if i == 0 else "") + ", ".join(bolsas[i:i + 10]), "Helvetica", 10)
+    else:
+        linea("Sin sondaje anotado.", "Helvetica", 10)
 
     y -= 10
     linea("Tratamientos y cobros", "Helvetica-Bold", 12)

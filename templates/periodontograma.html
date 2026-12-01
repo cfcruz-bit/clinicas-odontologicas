@@ -1,0 +1,103 @@
+{% extends "plantilla-base.html" %}
+{% import "dibujo-de-dientes.html" as dib %}
+{% block titulo %}Periodontograma de {{ p.nombre }} - Clínicas Odontológicas{% endblock %}
+{% macro numero(nombre, minimo, maximo, etiqueta, alerta=99) %}
+  <input type="number" name="{{ nombre }}" min="{{ minimo }}" max="{{ maximo }}" step="1" value="{{ v.get(nombre, '') }}"
+         aria-label="{{ etiqueta }}"{{ ' class=alto' if v.get(nombre, '')|int(0) >= alerta }}{{ ' disabled' if not editable }}>
+{%- endmacro %}
+{% macro marca(nombre, clase, etiqueta) %}
+  <input type="checkbox" name="{{ nombre }}" value="1" class="{{ clase }}" aria-label="{{ etiqueta }}"{{ ' checked' if v.get(nombre) }}{{ ' disabled' if not editable }}>
+{%- endmacro %}
+{% macro filas(a, lado, nombre_lado, filas_en_orden) %}
+  {% for fila in filas_en_orden %}
+  <tr class="fila-{{ fila }}">
+    <th>{{ {"mov": "Movilidad", "fur": "Furca", "b": "Sangrado", "p": "Placa", "m": "Margen", "s": "Sondaje"}[fila] }}</th>
+    {% for t in a.dientes %}{% set par = " par" if loop.index is even else "" %}
+      {% if t.ausente %}
+      <td colspan="3" class="sin-diente{{ par }}">{{ "Ausente" if fila == "s" else "" }}</td>
+      {% elif fila in ("mov", "fur") %}
+      <td colspan="3" class="{{ par }}">{% if fila == "mov" or t.furca %}{{ numero(fila ~ t.d, 0, 3, ("Movilidad del " if fila == "mov" else "Furca del ") ~ t.d) }}{% endif %}</td>
+      {% else %}
+        {% for i in t[lado] %}
+        {% set sitio = ["distal", "centro", "mesial"][i % 3] ~ " " ~ nombre_lado ~ " del " ~ t.d %}
+        <td class="{{ par }}">
+          {%- if fila == "s" %}{{ numero("s%d_%d"|format(t.d, i), 0, 15, "Sondaje " ~ sitio, 4) }}
+          {%- elif fila == "m" %}{{ numero("m%d_%d"|format(t.d, i), -15, 15, "Margen " ~ sitio) }}
+          {%- elif fila == "b" %}{{ marca("b%d_%d"|format(t.d, i), "sangrado", "Sangrado " ~ sitio) }}
+          {%- else %}{{ marca("p%d_%d"|format(t.d, i), "placa", "Placa " ~ sitio) }}{% endif -%}
+        </td>
+        {% endfor %}
+      {% endif %}
+    {% endfor %}
+  </tr>
+  {% endfor %}
+{% endmacro %}
+{% macro grafico(g, titulo) %}
+  <tr class="grafico"><th>{{ titulo }}</th>
+    <td colspan="48">
+      <svg viewBox="0 0 {{ ancho }} 112" preserveAspectRatio="none" role="img"
+           aria-label="{{ titulo }}: margen de la encía en azul, fondo de la bolsa en rojo">
+        {% for y in g.rejilla %}<line x1="0" x2="{{ ancho }}" y1="{{ y }}" y2="{{ y }}" class="mm" vector-effect="non-scaling-stroke"/>{% endfor %}
+        {% for t in g.dientes %}<use href="#forma-{{ t.tipo }}" transform="{{ t.transform }}" class="contorno{{ ' ausente' if t.ausente }}"/>{% endfor %}
+        <line x1="0" x2="{{ ancho }}" y1="{{ g.cej }}" y2="{{ g.cej }}" class="cej" vector-effect="non-scaling-stroke"/>
+        {% for puntos in g.areas %}<polygon points="{{ puntos }}" class="bolsa-area"/>{% endfor %}
+        {% for puntos in g.margen %}<polyline points="{{ puntos }}" class="linea-margen" vector-effect="non-scaling-stroke"/>{% endfor %}
+        {% for puntos in g.bolsa %}<polyline points="{{ puntos }}" class="linea-bolsa" vector-effect="non-scaling-stroke"/>{% endfor %}
+        {% for x, y in g.sangra %}<circle cx="{{ x }}" cy="{{ y }}" r="3.5" class="punto-sangrado"/>{% endfor %}
+      </svg>
+    </td>
+  </tr>
+{% endmacro %}
+{% block contenido %}
+  <p><a href="{{ url_for('expediente', pid=p.id) }}">&larr; Volver al expediente</a> ·
+     <a href="{{ url_for('odontograma', pid=p.id) }}">Odontograma</a></p>
+  <h2>Periodontograma de {{ p.nombre }}</h2>
+  <p>Revisión del profesor: <b class="{{ 'verde' if p.odonto_revision == 'aprobada' else 'amarillo' }}">{{ revisiones[p.odonto_revision] }}</b>
+     <span class="tenue">· se pide y se aprueba junto con el odontograma, desde su página.</span></p>
+
+  {% if indices %}
+  <div class="indices">
+    <div class="{{ 'malo' if indices.sangrado > 10 }}"><b>{{ indices.sangrado }} %</b>Sangrado al sondaje</div>
+    <div class="{{ 'malo' if indices.placa > 20 }}"><b>{{ indices.placa }} %</b>Placa</div>
+    <div><b>{{ indices.sondaje }} mm</b>Sondaje promedio</div>
+    <div><b>{{ indices.nic }} mm</b>Nivel de inserción promedio</div>
+    <div class="{{ 'malo' if indices.bolsas4 }}"><b>{{ indices.bolsas4 }}</b>Sitios de 4 mm o más</div>
+    <div class="{{ 'malo' if indices.bolsas6 }}"><b>{{ indices.bolsas6 }}</b>Sitios de 6 mm o más</div>
+    <div><b>{{ indices.sitios }}</b>Sitios sondeados</div>
+  </div>
+  {% else %}
+  <p class="tenue">Todavía no se ha sondeado ningún sitio.</p>
+  {% endif %}
+
+  {{ dib.formas() }}
+  <form method="post">
+    {% for a in arcadas %}
+    <h2>{{ a.nombre }}</h2>
+    <div class="tabla perio">
+      <table>
+        <colgroup><col class="etiqueta"><col span="48" class="sitio"></colgroup>
+        <thead><tr><th></th>{% for t in a.dientes %}<th colspan="3" class="{{ 'par' if loop.index is even }}">{{ t.d }}</th>{% endfor %}</tr></thead>
+        <tbody>
+          {% if loop.first %}
+          {{ filas(a, "v", "vestibular", ("mov", "fur", "b", "p", "m", "s")) }}
+          {{ grafico(a.vestibular, "Vestibular") }}
+          {{ grafico(a.lingual, a.interna) }}
+          {{ filas(a, "l", a.interna|lower, ("s", "m", "b", "p")) }}
+          {% else %}
+          {{ filas(a, "l", a.interna|lower, ("p", "b", "m", "s")) }}
+          {{ grafico(a.lingual, a.interna) }}
+          {{ grafico(a.vestibular, "Vestibular") }}
+          {{ filas(a, "v", "vestibular", ("s", "m", "p", "b", "fur", "mov")) }}
+          {% endif %}
+        </tbody>
+      </table>
+    </div>
+    {% endfor %}
+    <p class="tenue">Sondaje y margen en milímetros. El margen se mide de la unión amelocementaria a la encía:
+       negativo si hay recesión. El nivel de inserción (NIC) es sondaje menos margen. Movilidad de 0 a 3; furca de
+       0 a 3. Los dientes ausentes se marcan en el odontograma. Sondajes de 4 mm o más salen en rojo.</p>
+    {% if editable %}
+    <div class="acciones"><button class="btn">Guardar el periodontograma</button></div>
+    {% endif %}
+  </form>
+{% endblock %}

@@ -1,0 +1,74 @@
+{# Dibujo de los dientes en SVG. Lo usan el odontograma y el periodontograma.
+   Cada forma mide 40 x 64 con la raíz arriba (y 0 a 36) y la corona abajo (y 36 a 64); el cuello está en y = 36.
+   En la mandíbula se voltea de arriba abajo. El diagrama de las 5 caras va debajo de la corona (y 70 a 100). #}
+
+{% macro formas() %}
+<svg width="0" height="0" style="position: absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <path id="forma-incisivo" d="M13 36 C13 22 17 6 20 2 C23 6 27 22 27 36 C30 42 32 54 31 62 Q20 65 9 62 C8 54 10 42 13 36 Z"/>
+    <path id="forma-canino" d="M13 36 C12 20 17 2 20 0 C23 2 28 20 27 36 C31 44 31 54 27 59 L20 64 L13 59 C9 54 9 44 13 36 Z"/>
+    <path id="forma-premolar" d="M12 36 C12 22 16 6 20 3 C24 6 28 22 28 36 C33 42 33 54 30 61 L25 58 L20 62 L15 58 L10 61 C7 54 7 42 12 36 Z"/>
+    <path id="forma-molar" d="M6 38 C5 26 7 10 10 4 C13 10 15 24 17 32 L23 32 C25 24 27 10 30 4 C33 10 35 26 34 38 C37 44 37 54 35 61 L29 58 L24 62 L20 58 L16 62 L11 58 L5 61 C3 54 3 44 6 38 Z"/>
+    <path id="conducto-incisivo" d="M20 42 L20 6"/>
+    <path id="conducto-canino" d="M20 42 L20 4"/>
+    <path id="conducto-premolar" d="M20 42 L20 7"/>
+    <path id="conducto-molar" d="M14 42 L10 8 M26 42 L30 8"/>
+    {% for t in ("incisivo", "canino", "premolar", "molar") %}
+    <clipPath id="recorte-{{ t }}"><use href="#forma-{{ t }}"/></clipPath>
+    {% endfor %}
+    <clipPath id="solo-corona"><rect x="0" y="35" width="40" height="31"/></clipPath>
+    <pattern id="rayado-sellante" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="5" height="5" fill="#dce8fa"/><line x1="0" y1="0" x2="0" y2="5" stroke="#1e63c4" stroke-width="2.5"/>
+    </pattern>
+  </defs>
+</svg>
+{% endmacro %}
+
+{# Un diente con su estado y lo de cada cara ({cara: hallazgo}). Los dibujos de abajo se voltean enteros: así la
+   cara pegada a la corona siempre es la vestibular (mira hacia afuera de la boca) y la de lejos, la lingual. #}
+{% macro diente(d, estado, caras) %}
+{% set t = tipo_de_diente(d) %}{% set forma = "#forma-" ~ t %}
+{% set mesial, distal = ("27,78 35,70 35,100 27,92", "5,70 13,78 13,92 5,100") if mesial_a_la_derecha(d) else ("5,70 13,78 13,92 5,100", "27,78 35,70 35,100 27,92") %}
+<svg viewBox="0 0 40 100" class="dibujo-diente" aria-hidden="true" focusable="false">
+  <g{% if d // 10 not in (1, 2, 5, 6) %} transform="translate(0 100) scale(1 -1)"{% endif %}>
+    {% if estado == "ausente" %}
+    <use href="{{ forma }}" class="contorno ausente"/>
+    <path d="M7 8 L33 58 M33 8 L7 58" class="marca marca-azul"/>
+    {% else %}
+    <use href="{{ forma }}" class="contorno"{% if estado == "implante" %} clip-path="url(#solo-corona)"{% endif %}/>
+    {% if estado == "implante" %}
+    <path d="M16 36 L17 5 L23 5 L24 36 Z M15 11 H25 M15 17 H25 M15 23 H25 M15 29 H25" class="tornillo"/>
+    {% elif estado in ("caries", "obturado") %}
+    <rect x="0" y="36" width="40" height="30" clip-path="url(#recorte-{{ t }})" class="relleno-{{ estado }}"/>
+    {% elif estado == "corona" %}
+    <use href="{{ forma }}" class="corona" clip-path="url(#solo-corona)"/>
+    {% elif estado == "endodoncia" %}
+    <use href="#conducto-{{ t }}" class="conducto"/>
+    {% elif estado == "fractura" %}
+    <path d="M7 43 L15 50 L21 42 L33 52" class="marca marca-roja"/>
+    {% elif estado == "extraccion" %}
+    <path d="M5 5 L35 61 M35 5 L5 61" class="marca marca-roja"/>
+    {% endif %}
+    {% endif %}
+    <polygon points="5,70 35,70 27,78 13,78" class="cara {{ caras.vestibular }}"/>
+    <polygon points="13,92 27,92 35,100 5,100" class="cara {{ caras.lingual }}"/>
+    <polygon points="{{ mesial }}" class="cara {{ caras.mesial }}"/>
+    <polygon points="{{ distal }}" class="cara {{ caras.distal }}"/>
+    <polygon points="13,78 27,78 27,92 13,92" class="cara {{ caras.oclusal }}"/>
+  </g>
+</svg>
+{% endmacro %}
+
+{# Muestra pequeña de cada marca, para la leyenda #}
+{% macro muestra(cual) %}
+<svg viewBox="0 0 20 20" class="muestra" aria-hidden="true" focusable="false">
+  {% if cual in ("caries", "obturado", "sellante") %}<rect x="3" y="3" width="14" height="14" class="cara {{ cual }}"/>
+  {% elif cual == "endodoncia" %}<path d="M10 2 V18" class="conducto"/>
+  {% elif cual == "corona" %}<circle cx="10" cy="10" r="6.5" class="corona"/>
+  {% elif cual == "implante" %}<path d="M7 3 H13 L12 17 H8 Z M7 7 H13 M7 11 H13" class="tornillo"/>
+  {% elif cual == "fractura" %}<path d="M2 8 L8 13 L12 7 L18 12" class="marca marca-roja"/>
+  {% elif cual == "extraccion" %}<path d="M4 4 L16 16 M16 4 L4 16" class="marca marca-roja"/>
+  {% elif cual == "ausente" %}<path d="M4 4 L16 16 M16 4 L4 16" class="marca marca-azul"/>
+  {% endif %}
+</svg>
+{% endmacro %}

@@ -468,7 +468,9 @@ with m.app.test_request_context(headers={"Fly-Client-IP": "1.2.3.4"}):
 
 # Odontograma (Luis Pérez ya es de Gabriel y tiene el consentimiento firmado)
 odonto = f"/pacientes/{pid}/odontograma"
-caso("El odontograma muestra los 32 dientes", texto(gabriel.get(odonto)).count('class="diente') == 32)
+pagina = texto(gabriel.get(odonto))
+caso("El odontograma dibuja los 32 dientes permanentes y los 20 temporales",
+     len(re.findall(r'class="diente[" ]', pagina)) == 52 and 'id="forma-molar"' in pagina)
 gabriel.post(odonto, data={"accion": "diente", "diente": "46", "estado": "caries", "nota": "oclusal profunda"})
 caso("El estudiante a cargo anota el estado de un diente",
      uno("SELECT estado, nota FROM dientes WHERE paciente_id = %s AND diente = 46", pid)
@@ -519,6 +521,55 @@ caso("El profesor aprueba el odontograma",
      paciente()["odonto_revision"] == "aprobada" and paciente()["odonto_revisor_id"] == PROFE)
 gabriel.post(odonto, data={"accion": "diente", "diente": "36", "estado": "obturado"})
 caso("Si se cambia despues de aprobado, hay que volver a pedir la revision", paciente()["odonto_revision"] == "")
+
+def caras_del(diente):
+    return {(c["cara"], c["hallazgo"]) for c in base.execute(
+        "SELECT cara, hallazgo FROM caras WHERE paciente_id = %s AND diente = %s", (pid, diente))}
+
+gabriel.post(odonto, data={"accion": "diente", "diente": "16", "estado": "sano", "cara_oclusal": "caries",
+                           "cara_mesial": "obturado"})
+caso("El estudiante anota lo que tiene cada cara del diente", caras_del(16) == {("oclusal", "caries"), ("mesial", "obturado")})
+gabriel.post(odonto, data={"accion": "diente", "diente": "16", "estado": "sano", "cara_oclusal": "obturado"})
+caso("Al guardar otra vez el diente, sus caras quedan como se marcaron", caras_del(16) == {("oclusal", "obturado")})
+gabriel.post(odonto, data={"accion": "diente", "diente": "16", "estado": "sano", "cara_oclusal": "roto"})
+caso("No se anotan hallazgos inventados en una cara", caras_del(16) == {("oclusal", "obturado")})
+gabriel.post(odonto, data={"accion": "diente", "diente": "85", "estado": "sano", "cara_oclusal": "caries"})
+gabriel.post(odonto, data={"accion": "diente", "diente": "26", "estado": "implante"})
+caso("Se anotan dientes temporales y los estados nuevos, como el implante",
+     caras_del(85) == {("oclusal", "caries")} and uno("SELECT estado FROM dientes WHERE paciente_id = %s AND diente = 26",
+                                                      pid)["estado"] == "implante")
+pagina = texto(gabriel.get(odonto))
+caso("Los hallazgos dicen en palabras lo de cada cara y los temporales anotados se ven",
+     "Obturación en oclusal" in pagina and "Caries en oclusal" in pagina and "<details class=\"temporales\" open" in pagina)
+
+# Periodontograma: 6 sitios por diente; se revisa junto con el odontograma
+perio = f"/pacientes/{pid}/periodontograma"
+gabriel.post(odonto, data={"accion": "diente", "diente": "48", "estado": "ausente"})
+pagina = texto(gabriel.get(perio))
+caso("El periodontograma tiene los 6 sitios de cada diente; el ausente no se sondea",
+     'name="s16_5"' in pagina and 'name="s48_0"' not in pagina and "Ausente" in pagina)
+datos_perio = {"s16_0": "6", "s16_1": "3", "m16_0": "-2", "b16_0": "1", "p16_1": "1", "mov16": "1", "fur16": "2",
+               "s11_3": "2", "s48_0": "9"}
+gabriel.post(perio, data=datos_perio)
+fila = uno("SELECT * FROM periodonto WHERE paciente_id = %s AND diente = 16", pid)
+caso("El estudiante guarda sondaje, margen, sangrado, placa, movilidad y furca; los vacíos no ocupan filas",
+     fila["sondaje"][:3] == [6, 3, None] and fila["margen"][0] == -2 and fila["sangrado"][0] and fila["placa"][1]
+     and fila["movilidad"] == 1 and fila["furca"] == 2 and cuantos("periodonto") == 2)
+pagina = texto(gabriel.get(perio))
+caso("Calcula los índices (sangrado, sondaje y NIC promedio) y dibuja las bolsas",
+     "33 %" in pagina and "3.7 mm" in pagina and "4.3 mm" in pagina and 'class="punto-sangrado"' in pagina
+     and 'class="linea-bolsa"' in pagina)
+mal = gabriel.post(perio, data={**datos_perio, "s16_0": "20"})
+caso("Un sondaje fuera de rango no se guarda y lo escrito no se pierde",
+     uno("SELECT sondaje FROM periodonto WHERE paciente_id = %s AND diente = 16", pid)["sondaje"][0] == 6
+     and 'value="20"' in texto(mal) and "Revise el diente 16" in texto(mal))
+profe.post(perio, data={"s21_0": "5"})
+caso("El profesor ve el periodontograma pero no lo llena; otro estudiante no lo abre",
+     cuantos("periodonto") == 2 and "Guardar el periodontograma" not in texto(profe.get(perio))
+     and "4.3 mm" in texto(profe.get(perio)) and grace.get(perio).status_code == 302)
+base.execute("UPDATE pacientes SET odonto_revision = 'aprobada' WHERE id = %s", (pid,))
+gabriel.post(perio, data=datos_perio)
+caso("Si se cambia el periodontograma ya aprobado, hay que volver a pedir la revisión", paciente()["odonto_revision"] == "")
 
 # Tarifario, tratamientos, órdenes de cobro y pagos
 caso("Solo la Facultad lleva el tarifario",
