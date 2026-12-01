@@ -34,7 +34,7 @@
   {% elif es_rol == "estudiante" %}
   <p>Primero <a href="{{ url_for('pacientes') }}">registre un paciente</a>.</p>
   {% else %}
-  <p class="tenue">Cuando los estudiantes de sus clases tengan pacientes, aquí les puede agendar citas.</p>
+  <p class="tenue">Cuando los estudiantes de sus grupos tengan pacientes, aquí les puede agendar citas.</p>
   {% endif %}
   {% else %}
   <p class="tenue">Las citas las agendan el estudiante a cargo o su profesor; aquí se consulta la agenda.</p>

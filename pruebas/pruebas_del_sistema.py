@@ -113,26 +113,29 @@ caso("Quien sale con el boton no ve el aviso de sesion vencida", "pasaron 15 min
 
 # ---- Clases y códigos QR: el profesor crea su clase y cada estudiante entra con un código de un solo uso
 caso("Sin clase, el estudiante ve el aviso de pedirle el código a su profesor",
-     "Todavía no está en ninguna clase" in texto(grace.get("/menu")))
-caso("El estudiante no ve las clases", grace.get("/clases").status_code == 302)
-admin.post("/clases", data={"nombre": "De la Facultad", "periodo": "2026-II"})
-profe.post("/clases", data={"nombre": "", "periodo": "2026-II"})
-profe.post("/clases", data={"nombre": "Operatoria II", "periodo": "2026"})
-caso("Solo el profesor crea clases, con nombre y un periodo como 2026-II", cuantos("clases") == 0)
-creada = profe.post("/clases", data={"nombre": "Operatoria II", "periodo": "2026-II"})
+     "Todavía no está en ningún grupo" in texto(grace.get("/menu")))
+caso("El estudiante no ve las clases", grace.get("/grupos").status_code == 302)
+profe.post("/grupos", data={"nombre": "Del profesor", "periodo": "2026-II", "profesor": PROFE})
+admin.post("/grupos", data={"nombre": "", "periodo": "2026-II", "profesor": PROFE})
+admin.post("/grupos", data={"nombre": "Operatoria II", "periodo": "2026", "profesor": PROFE})
+admin.post("/grupos", data={"nombre": "Operatoria II", "periodo": "2026-II", "profesor": GRACE})
+caso("Solo la Facultad crea grupos, con nombre, un periodo como 2026-II y un profesor", cuantos("clases") == 0)
+caso("El formulario dice Crear un grupo y solo lo ve la Facultad",
+     "Crear un grupo" in texto(admin.get("/grupos")) and "Crear un grupo" not in texto(profe.get("/grupos")))
+creada = admin.post("/grupos", data={"nombre": "Operatoria II", "periodo": "2026-II", "profesor": PROFE})
 KLASE = uno("SELECT id FROM clases")["id"]
-caso("El profesor crea su clase y pasa a la página de sus códigos",
-     creada.headers["Location"].endswith(f"/clases/{KLASE}") and uno("SELECT profesor_id FROM clases")["profesor_id"] == PROFE)
-profe.post(f"/clases/{KLASE}", data={"cantidad": "0", "dias": "7"})
-cliente("00000004").post(f"/clases/{KLASE}", data={"cantidad": "3", "dias": "7"})
+caso("La Facultad crea el grupo del profesor y pasa a la página de sus códigos",
+     creada.headers["Location"].endswith(f"/grupos/{KLASE}") and uno("SELECT profesor_id FROM clases")["profesor_id"] == PROFE)
+profe.post(f"/grupos/{KLASE}", data={"cantidad": "0", "dias": "7"})
+cliente("00000004").post(f"/grupos/{KLASE}", data={"cantidad": "3", "dias": "7"})
 caso("Solo el profesor de la clase genera sus códigos, y al menos uno", cuantos("invitaciones") == 0)
-profe.post(f"/clases/{KLASE}", data={"cantidad": "4", "dias": "7"})
+profe.post(f"/grupos/{KLASE}", data={"cantidad": "4", "dias": "7"})
 codigos = [r["codigo"] for r in base.execute("SELECT codigo FROM invitaciones ORDER BY id")]
-pagina_clase = texto(profe.get(f"/clases/{KLASE}"))
+pagina_clase = texto(profe.get(f"/grupos/{KLASE}"))
 caso("Cada código es un QR con la dirección pública del sistema, listo para imprimir",
      len(codigos) == 4 and pagina_clase.count('src="data:image/svg+xml;base64,') == 4
      and f"{m.SITIO}/registro/{codigos[0]}" in pagina_clase and "localhost" not in m.SITIO)
-caso("Otro profesor no ve la clase", cliente("00000004").get(f"/clases/{KLASE}").status_code == 302)
+caso("Otro profesor no ve la clase", cliente("00000004").get(f"/grupos/{KLASE}").status_code == 302)
 caso("El estudiante con sesión abre el código y ve a qué clase entra",
      "Operatoria II" in texto(grace.get(f"/registro/{codigos[0]}")))
 grace.post(f"/registro/{codigos[0]}", data={"accion": "unirse"})
@@ -151,7 +154,7 @@ caso("Un profesor no entra a una clase con un código", uno("SELECT usada_en FRO
 gabriel.post(f"/registro/{codigos[1]}", data={"accion": "unirse"})
 caso("Cada estudiante entra con su propio código",
      clases_de(GABRIEL) == {KLASE}
-     and "Operatoria II" in texto(gabriel.get("/menu")) and "Todavía no está en ninguna clase" not in texto(gabriel.get("/menu")))
+     and "Operatoria II" in texto(gabriel.get("/menu")) and "Todavía no está en ningún grupo" not in texto(gabriel.get("/menu")))
 try:
     base.execute("INSERT INTO inscripciones (estudiante_id, clase_id) VALUES (%s, %s)", (PROFE, KLASE))
     profesor_en_clase = True
@@ -465,7 +468,9 @@ with m.app.test_request_context(headers={"Fly-Client-IP": "1.2.3.4"}):
 
 # Odontograma (Luis Pérez ya es de Gabriel y tiene el consentimiento firmado)
 odonto = f"/pacientes/{pid}/odontograma"
-caso("El odontograma muestra los 32 dientes", texto(gabriel.get(odonto)).count('class="diente') == 32)
+pagina = texto(gabriel.get(odonto))
+caso("El odontograma dibuja los 32 dientes permanentes y los 20 temporales",
+     len(re.findall(r'class="diente[" ]', pagina)) == 52 and 'id="forma-molar"' in pagina)
 gabriel.post(odonto, data={"accion": "diente", "diente": "46", "estado": "caries", "nota": "oclusal profunda"})
 caso("El estudiante a cargo anota el estado de un diente",
      uno("SELECT estado, nota FROM dientes WHERE paciente_id = %s AND diente = 46", pid)
@@ -516,6 +521,55 @@ caso("El profesor aprueba el odontograma",
      paciente()["odonto_revision"] == "aprobada" and paciente()["odonto_revisor_id"] == PROFE)
 gabriel.post(odonto, data={"accion": "diente", "diente": "36", "estado": "obturado"})
 caso("Si se cambia despues de aprobado, hay que volver a pedir la revision", paciente()["odonto_revision"] == "")
+
+def caras_del(diente):
+    return {(c["cara"], c["hallazgo"]) for c in base.execute(
+        "SELECT cara, hallazgo FROM caras WHERE paciente_id = %s AND diente = %s", (pid, diente))}
+
+gabriel.post(odonto, data={"accion": "diente", "diente": "16", "estado": "sano", "cara_oclusal": "caries",
+                           "cara_mesial": "obturado"})
+caso("El estudiante anota lo que tiene cada cara del diente", caras_del(16) == {("oclusal", "caries"), ("mesial", "obturado")})
+gabriel.post(odonto, data={"accion": "diente", "diente": "16", "estado": "sano", "cara_oclusal": "obturado"})
+caso("Al guardar otra vez el diente, sus caras quedan como se marcaron", caras_del(16) == {("oclusal", "obturado")})
+gabriel.post(odonto, data={"accion": "diente", "diente": "16", "estado": "sano", "cara_oclusal": "roto"})
+caso("No se anotan hallazgos inventados en una cara", caras_del(16) == {("oclusal", "obturado")})
+gabriel.post(odonto, data={"accion": "diente", "diente": "85", "estado": "sano", "cara_oclusal": "caries"})
+gabriel.post(odonto, data={"accion": "diente", "diente": "26", "estado": "implante"})
+caso("Se anotan dientes temporales y los estados nuevos, como el implante",
+     caras_del(85) == {("oclusal", "caries")} and uno("SELECT estado FROM dientes WHERE paciente_id = %s AND diente = 26",
+                                                      pid)["estado"] == "implante")
+pagina = texto(gabriel.get(odonto))
+caso("Los hallazgos dicen en palabras lo de cada cara y los temporales anotados se ven",
+     "Obturación en oclusal" in pagina and "Caries en oclusal" in pagina and "<details class=\"temporales\" open" in pagina)
+
+# Periodontograma: 6 sitios por diente; se revisa junto con el odontograma
+perio = f"/pacientes/{pid}/periodontograma"
+gabriel.post(odonto, data={"accion": "diente", "diente": "48", "estado": "ausente"})
+pagina = texto(gabriel.get(perio))
+caso("El periodontograma tiene los 6 sitios de cada diente; el ausente no se sondea",
+     'name="s16_5"' in pagina and 'name="s48_0"' not in pagina and "Ausente" in pagina)
+datos_perio = {"s16_0": "6", "s16_1": "3", "m16_0": "-2", "b16_0": "1", "p16_1": "1", "mov16": "1", "fur16": "2",
+               "s11_3": "2", "s48_0": "9"}
+gabriel.post(perio, data=datos_perio)
+fila = uno("SELECT * FROM periodonto WHERE paciente_id = %s AND diente = 16", pid)
+caso("El estudiante guarda sondaje, margen, sangrado, placa, movilidad y furca; los vacíos no ocupan filas",
+     fila["sondaje"][:3] == [6, 3, None] and fila["margen"][0] == -2 and fila["sangrado"][0] and fila["placa"][1]
+     and fila["movilidad"] == 1 and fila["furca"] == 2 and cuantos("periodonto") == 2)
+pagina = texto(gabriel.get(perio))
+caso("Calcula los índices (sangrado, sondaje y NIC promedio) y dibuja las bolsas",
+     "33 %" in pagina and "3.7 mm" in pagina and "4.3 mm" in pagina and 'class="punto-sangrado"' in pagina
+     and 'class="linea-bolsa"' in pagina)
+mal = gabriel.post(perio, data={**datos_perio, "s16_0": "20"})
+caso("Un sondaje fuera de rango no se guarda y lo escrito no se pierde",
+     uno("SELECT sondaje FROM periodonto WHERE paciente_id = %s AND diente = 16", pid)["sondaje"][0] == 6
+     and 'value="20"' in texto(mal) and "Revise el diente 16" in texto(mal))
+profe.post(perio, data={"s21_0": "5"})
+caso("El profesor ve el periodontograma pero no lo llena; otro estudiante no lo abre",
+     cuantos("periodonto") == 2 and "Guardar el periodontograma" not in texto(profe.get(perio))
+     and "4.3 mm" in texto(profe.get(perio)) and grace.get(perio).status_code == 302)
+base.execute("UPDATE pacientes SET odonto_revision = 'aprobada' WHERE id = %s", (pid,))
+gabriel.post(perio, data=datos_perio)
+caso("Si se cambia el periodontograma ya aprobado, hay que volver a pedir la revisión", paciente()["odonto_revision"] == "")
 
 # Tarifario, tratamientos, órdenes de cobro y pagos
 caso("Solo la Facultad lleva el tarifario",
@@ -778,30 +832,30 @@ base.execute("UPDATE invitaciones SET creado_en = now() - interval '2 days', ven
 m.app.test_client().post(f"/registro/{codigos[3]}", data={**datos, "cif": "R005", "correo": "r5@uam.edu.ni"})
 caso("Pasada la fecha el código vence", cuantos("cuentas") == 7 and "ya venció" in texto(m.app.test_client().get(f"/registro/{codigos[3]}")))
 caso("El profesor ve quiénes entraron a su clase y los códigos usados",
-     all(t in texto(profe.get(f"/clases/{KLASE}")) for t in ("Rosa Registro", "Grace Alvarado", "usados")))
+     all(t in texto(profe.get(f"/grupos/{KLASE}")) for t in ("Rosa Registro", "Grace Alvarado", "usados")))
 # Con el QR de otro profesor, el estudiante queda inscrito también en esa clase (modelo v15: varias clases)
-gustavo.post("/clases", data={"nombre": "Periodoncia I", "periodo": "2026-II"})
+admin.post("/grupos", data={"nombre": "Periodoncia I", "periodo": "2026-II", "profesor": GUSTAVO})
 OTRA = uno("SELECT id FROM clases WHERE nombre = 'Periodoncia I'")["id"]
-gustavo.post(f"/clases/{OTRA}", data={"cantidad": "2", "dias": "7"})
+gustavo.post(f"/grupos/{OTRA}", data={"cantidad": "2", "dias": "7"})
 de_otra = [r["codigo"] for r in base.execute("SELECT codigo FROM invitaciones WHERE clase_id = %s ORDER BY id", (OTRA,))]
 r001 = cliente("R001")
 r001.post("/", data={"cif": "R001", "clave": "mi-clave-123"})
 r001.post(f"/registro/{de_otra[0]}", data={"accion": "unirse"})
 caso("Con el código de otro profesor el estudiante queda en las dos clases y la bitácora lo anota",
      clases_de(rosa_r["id"]) == {KLASE, OTRA}
-     and uno("SELECT 1 FROM bitacora WHERE cif_registrado = 'R001' AND detalle LIKE %s", f"%se inscribió en la clase {OTRA}"))
+     and uno("SELECT 1 FROM bitacora WHERE cif_registrado = 'R001' AND detalle LIKE %s", f"%se inscribió en el grupo {OTRA}"))
 caso("Su inicio muestra sus dos clases", all(t in texto(r001.get("/menu")) for t in ("Operatoria II", "Periodoncia I")))
 caso("Los dos profesores lo ven entre los estudiantes de su clase",
-     "Rosa Registro" in texto(profe.get(f"/clases/{KLASE}")) and "Rosa Registro" in texto(gustavo.get(f"/clases/{OTRA}")))
+     "Rosa Registro" in texto(profe.get(f"/grupos/{KLASE}")) and "Rosa Registro" in texto(gustavo.get(f"/grupos/{OTRA}")))
 r001.post(f"/registro/{de_otra[1]}", data={"accion": "unirse"})
 caso("Con otro código de una clase en que ya está, no se inscribe dos veces ni gasta el código",
      uno("SELECT usada_en FROM invitaciones WHERE codigo = %s", de_otra[1])["usada_en"] is None
-     and "Ya está inscrito en esa clase" in texto(r001.get("/menu")))
+     and "Ya está inscrito en ese grupo" in texto(r001.get("/menu")))
 anon2 = m.app.test_client()
 anon2.post(f"/registro/{de_otra[1]}", data={"accion": "entrar"})
 anon2.post("/", data={"cif": "00000009", "clave": "otra-clave-2"})
 caso("Si ya tiene cuenta, inicia sesión desde el código y vuelve a él para entrar a la clase",
-     "Entrar a la clase" in texto(anon2.get(f"/registro/{de_otra[1]}")))
+     "Entrar al grupo" in texto(anon2.get(f"/registro/{de_otra[1]}")))
 
 # ---- RF06/RNF06: el profesor ve a los pacientes de los estudiantes de su clase; RF10: turnos clínicos
 vistos = lambda c: texto(c.get("/pacientes"))  # noqa: E731

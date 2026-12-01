@@ -122,6 +122,8 @@ CREATE TABLE historias (
     actualizada_en  timestamptz NOT NULL DEFAULT now()
 );
 
+-- Lo de cada cara del diente (tabla caras), el periodontograma (tabla periodonto) y los estados implante y
+-- fractura están en odontograma-y-periodontograma.sql, que se corre después de este archivo.
 CREATE TABLE dientes (
     paciente_id  int NOT NULL REFERENCES pacientes (id) ON DELETE CASCADE,
     diente       smallint NOT NULL CHECK (                       -- notación FDI
@@ -421,13 +423,13 @@ BEGIN
     IF v_inv.usada_en IS NOT NULL THEN RAISE EXCEPTION 'El código % ya fue usado', p_codigo; END IF;
     IF v_inv.vence_en <= now() THEN RAISE EXCEPTION 'El código % ya venció', p_codigo; END IF;
     IF EXISTS (SELECT 1 FROM inscripciones WHERE estudiante_id = p_cuenta AND clase_id = v_inv.clase_id) THEN
-        RAISE EXCEPTION 'Ya está inscrito en esa clase';
+        RAISE EXCEPTION 'Ya está inscrito en ese grupo';
     END IF;
     UPDATE invitaciones SET usada_en = now() WHERE id = v_inv.id;
     INSERT INTO inscripciones (estudiante_id, clase_id) VALUES (p_cuenta, v_inv.clase_id);
     INSERT INTO bitacora (cuenta_id, cif_registrado, accion, detalle)
     VALUES (p_cuenta, v_cta.cif, 'usó código de invitación',
-            format('código %s · se inscribió en la clase %s', p_codigo, v_inv.clase_id));
+            format('código %s · se inscribió en el grupo %s', p_codigo, v_inv.clase_id));
     RETURN v_inv.clase_id;
 END $$;
 
@@ -452,7 +454,7 @@ BEGIN
     IF restaurando() THEN RETURN NEW; END IF;
     SELECT estudiante_id INTO v_est FROM citas WHERE id = NEW.cita_id;
     IF NEW.aprobado_por_id IS NOT NULL AND v_est IS NOT NULL AND NOT es_profesor_de(NEW.aprobado_por_id, v_est) THEN
-        RAISE EXCEPTION 'El profesor % no tiene en sus clases al estudiante %', NEW.aprobado_por_id, v_est;
+        RAISE EXCEPTION 'El profesor % no tiene en sus grupos al estudiante %', NEW.aprobado_por_id, v_est;
     END IF;
     IF NEW.cita_id IS NOT NULL AND (SELECT estado FROM citas WHERE id = NEW.cita_id) IN ('cancelada', 'no_asistio') THEN
         RAISE EXCEPTION 'La cita % no se realizó', NEW.cita_id;
@@ -483,7 +485,7 @@ BEGIN
     END IF;
     IF TG_OP = 'INSERT' AND v_rol = 'profesor' THEN
         IF NOT es_profesor_de(NEW.creado_por_id, NEW.estudiante_id) THEN
-            RAISE EXCEPTION 'El profesor % no tiene en sus clases al estudiante %', NEW.creado_por_id, NEW.estudiante_id;
+            RAISE EXCEPTION 'El profesor % no tiene en sus grupos al estudiante %', NEW.creado_por_id, NEW.estudiante_id;
         END IF;
         NEW.aprobado_por_id := NEW.creado_por_id;                  -- la cita del profesor ya va aprobada
         NEW.aprobado_en := now();
@@ -492,7 +494,7 @@ BEGIN
     --            ya aprobada se puede seguir marcando como confirmada o atendida
     IF NEW.aprobado_por_id IS NOT NULL AND (TG_OP = 'INSERT' OR NEW.aprobado_por_id IS DISTINCT FROM OLD.aprobado_por_id)
        AND NOT es_profesor_de(NEW.aprobado_por_id, NEW.estudiante_id) THEN
-        RAISE EXCEPTION 'El profesor % no tiene en sus clases al estudiante %', NEW.aprobado_por_id, NEW.estudiante_id;
+        RAISE EXCEPTION 'El profesor % no tiene en sus grupos al estudiante %', NEW.aprobado_por_id, NEW.estudiante_id;
     END IF;
     IF TG_OP = 'UPDATE' AND NEW.aprobado_por_id IS NOT NULL AND OLD.aprobado_por_id IS NULL AND NEW.aprobado_en IS NULL THEN
         NEW.aprobado_en := now();

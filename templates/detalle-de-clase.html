@@ -1,7 +1,7 @@
 {% extends "plantilla-base.html" %}
 {% block titulo %}{{ k.nombre }} - Clínicas Odontológicas{% endblock %}
 {% block contenido %}
-  <p class="sin-imprimir"><a href="{{ url_for('clases') }}">&larr; {{ "Mis clases" if es_rol == "profesor" else "Clases" }}</a></p>
+  <p class="sin-imprimir"><a href="{{ url_for('clases') }}">&larr; {{ "Mis grupos" if es_rol == "profesor" else "Grupos" }}</a></p>
   <div class="sin-imprimir">
     <h2>{{ k.nombre }} <span class="tenue">({{ k.periodo }})</span></h2>
     <p>Profesor: {{ k.profesor }} · {{ k.estudiantes }} {{ "estudiante" if k.estudiantes == 1 else "estudiantes" }}</p>
@@ -16,7 +16,7 @@
             <td>{{ e.nombre }}</td><td>{{ e.correo }}</td><td>{{ e.anio }}.º</td>
             <td class="{{ 'verde' if e.activa else 'tenue' }}">{{ "Activa" if e.activa else "Desactivada" }}</td></tr>
           {% else %}
-          <tr><td class="vacio" colspan="5"><b>Todavía no entra nadie</b>Aparecen aquí cuando escanean un código de esta clase.</td></tr>
+          <tr><td class="vacio" colspan="5"><b>Todavía no entra nadie</b>Aparecen aquí cuando escanean un código de este grupo.</td></tr>
           {% endfor %}
         </tbody>
       </table>
@@ -27,7 +27,7 @@
       <fieldset>
         <legend>Generar códigos QR</legend>
         <p class="tenue">Cada código sirve para un solo estudiante y una sola vez: genere uno por estudiante. Si un
-           estudiante ya está en otras clases, al usar el código queda inscrito también en esta.</p>
+           estudiante ya está en otros grupos, al usar el código queda inscrito también en este.</p>
         <div class="campo"><span>¿Cuántos códigos? *</span><input type="number" name="cantidad" required min="1" max="{{ codigos_maximo }}" value="10"></div>
         <div class="campo"><span>¿Cuántos días sirven? *</span><input type="number" name="dias" required min="1" max="{{ dias_maximo }}" value="7"></div>
         <div class="acciones"><button class="btn">Generar</button></div>
@@ -42,7 +42,7 @@
   <div class="codigos">
     {% for c in disponibles %}
     <div class="codigo">
-      <img src="{{ c.qr }}" alt="Código QR para entrar a la clase">
+      <img src="{{ c.qr }}" alt="Código QR para entrar al grupo">
       <b>{{ k.nombre }}</b> ({{ k.periodo }})<br>
       <span class="clave">{{ c.direccion }}</span><br>
       <small class="tenue">Sirve una sola vez, hasta el {{ c.hasta }}</small>

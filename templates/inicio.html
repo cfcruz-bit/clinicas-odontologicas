@@ -54,11 +54,11 @@
   </div>
   {% endif %}
   {% if es_rol == "estudiante" and not clases %}
-  <div class="mensaje aviso">Todavía no está en ninguna clase. Pídale a su profesor el código QR de su clase y escanéelo:
-    sin clase, ningún profesor puede aprobar sus pacientes ni sus citas.</div>
+  <div class="mensaje aviso">Todavía no está en ningún grupo. Pídale a su profesor el código QR de su grupo y escanéelo:
+    sin grupo, ningún profesor puede aprobar sus pacientes ni sus citas.</div>
   {% endif %}
   <h2>Hola, {{ nombre }}</h2>
-  {% if clases %}<p>{{ "Su clase" if clases|length == 1 else "Sus clases" }}: {% for k in clases %}<b>{{ k.nombre }}</b> ({{ k.periodo }}) con {{ k.profesor }}{{ "; " if not loop.last else "." }}{% endfor %}</p>{% endif %}
+  {% if clases %}<p>{{ "Su grupo" if clases|length == 1 else "Sus grupos" }}: {% for k in clases %}<b>{{ k.nombre }}</b> ({{ k.periodo }}) con {{ k.profesor }}{{ "; " if not loop.last else "." }}{% endfor %}</p>{% endif %}
   {% if citas_por_aprobar %}
   <h2>Citas por aprobar</h2>
   <ul>{% for c in citas_por_aprobar %}<li>{{ c.fecha|dmy }} {{ c.hora }} · <a href="{{ url_for('expediente', pid=c.paciente_id) }}">{{ c.paciente }}</a>
