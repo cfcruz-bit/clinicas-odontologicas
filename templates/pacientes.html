@@ -41,16 +41,16 @@
         <tr>
           <th>Nombre</th><th>Razón de la consulta</th><th>Cédula</th><th>Teléfono</th>
           {% if es_rol != "estudiante" %}<th>Estudiante</th>{% endif %}
-          <th>Aprobación</th><th>Consentimiento informado</th><th>Tratamiento</th><th></th>
+          <th>Aprobación</th><th title="Consentimiento informado">Consentimiento</th><th>Tratamiento</th><th></th>
         </tr>
       </thead>
       <tbody>
         {% for p in pacientes %}
         <tr>
           <td><a href="{{ url_for('expediente', pid=p.id) }}">{{ p.nombre }}</a>
-            {% if p.expediente %}<div class="tenue">Exp. {{ p.expediente }}</div>{% endif %}</td>
+            {% if p.expediente %}<div class="tenue sin-cortar">Exp. {{ p.expediente }}</div>{% endif %}</td>
           <td>{{ p.razon or '—' }}</td>
-          <td>{{ p.cedula }}</td>
+          <td class="sin-cortar">{{ p.cedula }}</td>
           <td>{{ p.telefono }}</td>
           {% if es_rol != "estudiante" %}<td>{{ nombre_de(p.estudiante_id) }}</td>{% endif %}
           {% if p.aprobado %}<td class="verde">Aprobado</td>

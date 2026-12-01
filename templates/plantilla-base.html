@@ -11,7 +11,8 @@
 <body>
 <div class="app">
   <header class="cabecera">
-    <a class="titulo" href="{{ url_for('menu') }}">Clínicas Odontológicas<small>Facultad de Odontología UAM</small></a>
+    <a class="titulo" href="{{ url_for('menu') }}"><img src="{{ url_for('static', filename='logo-uam.png') }}" alt="UAM">
+      <span>Clínicas Odontológicas<small>Facultad de Odontología</small></span></a>
     <div class="sesion">
       {{ nombre }} ({{ rol }})
       <a href="{{ url_for('salir') }}">Salir</a>
