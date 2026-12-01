@@ -80,8 +80,8 @@ caso("Sin sesion la pagina de pacientes manda a la entrada",
      m.app.test_client().get("/pacientes").headers["Location"].endswith("/"))
 caso("La política de privacidad se ve sin entrar (la pide Meta para WhatsApp)",
      "Política de privacidad" in texto(m.app.test_client().get("/privacidad")))
-caso("La base tiene las 21 tablas del modelo v15, sus 3 vistas y las 2 tablas de extensión",
-     uno("SELECT count(*) AS n FROM pg_tables WHERE schemaname = current_schema()")["n"] == 23
+caso("La base tiene sus 25 tablas (modelo v15, extensión, caras y periodontograma) y sus 3 vistas",
+     uno("SELECT count(*) AS n FROM pg_tables WHERE schemaname = current_schema()")["n"] == 25
      and uno("SELECT count(*) AS n FROM pg_views WHERE schemaname = current_schema()")["n"] == 3)
 caso("La clave se guarda cifrada, no en texto plano", uno("SELECT clave_hash FROM cuentas LIMIT 1")["clave_hash"] != "uam2026")
 caso("Con una clave equivocada no se entra",

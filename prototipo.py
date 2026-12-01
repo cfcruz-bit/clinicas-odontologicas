@@ -1628,7 +1628,7 @@ def foto(pid, fid):
 
 
 # Periodontograma. Cada diente tiene 6 sitios: 0-2 vestibulares y 3-5 linguales, cada trio de distal a mesial
-SITIO = 26  # ancho en pixeles de cada sitio en la tabla y el grafico (3 por diente)
+ANCHO_SITIO = 26  # ancho en pixeles de cada sitio en la tabla y el grafico (3 por diente)
 MM = 4      # pixeles por milimetro en el grafico
 FURCA = {14, 24, *(d for d in PERMANENTES if d % 10 >= 6)}  # dientes con furca: molares y primeros premolares superiores
 
@@ -1709,7 +1709,7 @@ def grafico_perio(dientes, filas, lingual, superior, ausentes):
             g["areas"].append(" ".join([f"{x},{ym}" for x, ym, _ in tramo] + [f"{x},{yb}" for x, _, yb in tramo[::-1]]))
             tramo.clear()
     for j, d in enumerate(dientes):
-        x0 = j * 3 * SITIO
+        x0 = j * 3 * ANCHO_SITIO
         g["dientes"].append({"tipo": tipo_de_diente(d), "ausente": d in ausentes,
                              "transform": f"translate({x0 + 9} 8) scale(1.5)" if superior
                              else f"translate({x0 + 9} 104) scale(1.5 -1.5)"})
@@ -1719,7 +1719,7 @@ def grafico_perio(dientes, filas, lingual, superior, ausentes):
                 cerrar_tramo()
                 continue
             mg = f["margen"][i] or 0
-            x = x0 + k * SITIO + SITIO // 2
+            x = x0 + k * ANCHO_SITIO + ANCHO_SITIO // 2
             tramo.append((x, y(-mg), y(f["sondaje"][i] - mg)))  # margen negativo = recesion, hacia la raiz
             if f["sangrado"][i]:
                 g["sangra"].append((x, y(-mg)))
@@ -1765,7 +1765,7 @@ def periodontograma(pid):
                 "lingual": grafico_perio(lista, filas, True, superior, ausentes)}
                for nombre, lista, superior in (("Maxilar superior", ARRIBA, True), ("Mandíbula", ABAJO, False))]
     return render_template("periodontograma.html", **comun(), p=p, nombre_de=nombre_de, revisiones=REVISIONES,
-                           editable=editable, arcadas=arcadas, indices=indices, ancho=48 * SITIO,
+                           editable=editable, arcadas=arcadas, indices=indices, ancho=48 * ANCHO_SITIO,
                            v=escrito if escrito is not None else valores_de(filas))
 
 
